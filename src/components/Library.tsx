@@ -5,10 +5,13 @@ import {
   Folder, FolderOpen, Globe, GraduationCap, Heart, HeartPulse, Home, Languages, LayoutGrid,
   Library as LibraryIcon, List, MoreVertical, NotebookPen, Palette, Pencil, Pill, Plus,
   RefreshCw, Search, Settings as SettingsIcon, Sparkles, Star, Stethoscope, Target, Trash2, X,
+  icons as lucideIcons,
 } from 'lucide-react';
 import type { AccentColor, Collection, PdfDocumentRecord, TtsVoiceInfo } from '@shared/types';
 import { useLibraryStore, type NavView, type SortKey, type StatusFilter } from '../store';
 import { displayTitle, formatFileSize, formatRelativeTime } from '../lib/pdf';
+import { MenuSelect } from './MenuSelect';
+import { PenguinIcon } from './PenguinIcon';
 
 const COLLECTION_COLORS = ['#b42318', '#175cd3', '#067647', '#93370d', '#6941c6', '#363f72', '#b54708', '#027a48'];
 
@@ -55,44 +58,17 @@ const PRESET_COMPONENT_NAMES: Record<string, string> = {
 };
 
 type IconComponent = typeof Folder;
-let allIconsCache: Record<string, IconComponent> | null = null;
-let allIconsPromise: Promise<Record<string, IconComponent>> | null = null;
-
-/** Lazily load the full Lucide icon set (1,600+ icons) the first time it is needed. */
-function loadAllIcons(): Promise<Record<string, IconComponent>> {
-  if (!allIconsPromise) {
-    allIconsPromise = import('lucide-react').then((m) => {
-      allIconsCache = ((m as unknown as { icons?: Record<string, IconComponent> }).icons ?? {});
-      return allIconsCache;
-    });
-  }
-  return allIconsPromise;
-}
-
-function useAllLucideIcons(enabled = true): Record<string, IconComponent> | null {
-  const [icons, setIcons] = useState<Record<string, IconComponent> | null>(allIconsCache);
-  useEffect(() => {
-    if (!enabled || icons) return;
-    let live = true;
-    loadAllIcons().then((v) => { if (live) setIcons(v); }).catch(() => undefined);
-    return () => { live = false; };
-  }, [enabled, icons]);
-  return enabled ? icons : null;
-}
+/** The full Lucide set (1,600+ icons), imported statically so glyphs always resolve. */
+const ALL_LUCIDE_ICONS = lucideIcons as unknown as Record<string, IconComponent>;
 
 function CollectionGlyph({ icon, color, className }: { icon: string; color?: string; className?: string }) {
-  const preset = COLLECTION_ICONS[icon as CollectionIconKey];
-  const all = useAllLucideIcons(!preset);
-  const Icon = preset ?? all?.[icon] ?? Folder;
+  const Icon = COLLECTION_ICONS[icon as CollectionIconKey] ?? ALL_LUCIDE_ICONS[icon] ?? Folder;
   return <Icon className={className} style={color ? { color } : undefined} />;
 }
 
 function IconPicker({ value, color, onChange }: { value: string; color: string; onChange: (key: string) => void }) {
   const [query, setQuery] = useState('');
-  const all = useAllLucideIcons(true);
-  const entries: [string, IconComponent][] = all
-    ? Object.entries(all).sort(([a], [b]) => a.localeCompare(b))
-    : Object.entries(PRESET_COMPONENT_NAMES).map(([key, name]) => [name, COLLECTION_ICONS[key as CollectionIconKey]]);
+  const entries: [string, IconComponent][] = Object.entries(ALL_LUCIDE_ICONS).sort(([a], [b]) => a.localeCompare(b));
   const qCompact = query.trim().toLowerCase().replace(/\s+/g, '');
   const qSpaced = query.trim().toLowerCase();
   const filtered = qCompact
@@ -148,7 +124,7 @@ function IconPicker({ value, color, onChange }: { value: string; color: string; 
         )}
       </div>
       <p className="mt-1.5 text-[11px] text-neutral-400">
-        {all ? `${filtered.length.toLocaleString()} Lucide icons` : 'Loading all Lucide icons…'}
+        {`${filtered.length.toLocaleString()} Lucide icons`}
         {filtered.length > visible.length && ` · showing first ${visible.length} — refine your search`}
       </p>
     </div>
@@ -500,7 +476,7 @@ function Dialogs({ dialog, setDialog }: { dialog: DialogState; setDialog: (d: Di
         <p className="mt-2 text-sm leading-relaxed text-neutral-500 dark:text-neutral-400">
           {isDelete
             ? 'The file will be moved to the Recycle Bin. This affects the original PDF in your folder.'
-            : 'The original file stays exactly where it is. It will simply stop appearing in PDF Library (you can restore it from Settings).'}
+            : 'The original file stays exactly where it is. It will simply stop appearing in Penguin (you can restore it from Settings).'}
         </p>
         <p className="mt-2 break-all rounded-lg bg-black/[0.04] px-2.5 py-1.5 text-[11px] text-neutral-500 dark:bg-white/[0.06]">{doc.path}</p>
         {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
@@ -698,24 +674,52 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         <section>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Appearance &amp; reading</h3>
           <div className="grid grid-cols-2 gap-3">
-            <label className="block">
+            <div className="block">
               <span className="mb-1 block text-xs text-neutral-500">Theme</span>
-              <select value={settings.theme} onChange={(e) => void updateSettings({ theme: e.target.value as AppSettingsTheme })} className={selectCls}>
-                <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs text-neutral-500">Default page layout</span>
-              <select value={settings.defaultLayout} onChange={(e) => void updateSettings({ defaultLayout: e.target.value as 'single' | 'continuous' | 'two-page' })} className={selectCls}>
-                <option value="continuous">Continuous scrolling</option><option value="single">Single page</option><option value="two-page">Two pages</option>
-              </select>
-            </label>
-            <label className="block">
+              <MenuSelect
+                value={settings.theme}
+                onChange={(v) => void updateSettings({ theme: v as AppSettingsTheme })}
+                ariaLabel="Theme"
+                wrapperClassName="relative w-full"
+                triggerClassName={selectCls}
+                options={[
+                  { value: 'system', label: 'System' },
+                  { value: 'light', label: 'Light' },
+                  { value: 'dark', label: 'Dark' },
+                ]}
+              />
+            </div>
+            <div className="block">
+              <span className="mb-1 block text-xs text-neutral-500">Page layout</span>
+              <MenuSelect
+                value={settings.defaultLayout}
+                onChange={(v) => void updateSettings({ defaultLayout: v as 'single' | 'continuous' | 'two-page' })}
+                ariaLabel="Page layout"
+                wrapperClassName="relative w-full"
+                triggerClassName={selectCls}
+                options={[
+                  { value: 'continuous', label: 'Continuous scrolling' },
+                  { value: 'single', label: 'Single page' },
+                  { value: 'two-page', label: 'Two pages' },
+                ]}
+              />
+              <p className="mt-1 text-[11px] text-neutral-400">Applies immediately, including to the open book. Keys 1 / 2 / 3 also switch while reading.</p>
+            </div>
+            <div className="block">
               <span className="mb-1 block text-xs text-neutral-500">Default zoom</span>
-              <select value={settings.defaultZoomMode} onChange={(e) => void updateSettings({ defaultZoomMode: e.target.value as 'fit-width' | 'fit-page' | 'custom' })} className={selectCls}>
-                <option value="fit-width">Fit width</option><option value="fit-page">Fit page</option><option value="custom">100%</option>
-              </select>
-            </label>
+              <MenuSelect
+                value={settings.defaultZoomMode}
+                onChange={(v) => void updateSettings({ defaultZoomMode: v as 'fit-width' | 'fit-page' | 'custom' })}
+                ariaLabel="Default zoom"
+                wrapperClassName="relative w-full"
+                triggerClassName={selectCls}
+                options={[
+                  { value: 'fit-width', label: 'Fit width' },
+                  { value: 'fit-page', label: 'Fit page' },
+                  { value: 'custom', label: '100%' },
+                ]}
+              />
+            </div>
             <label className="flex items-center gap-2 pt-5 text-sm">
               <input type="checkbox" checked={settings.showThumbnails} onChange={(e) => void updateSettings({ showThumbnails: e.target.checked })} className="h-4 w-4 accent-accent" />
               Show document covers
@@ -751,10 +755,17 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             Chapters can be read aloud with the headphones button in the reader. Piper voices are
             generated fully offline on your computer; packs download once and are stored locally.
           </p>
-          <select value={settings.ttsEngine} onChange={(e) => void updateSettings({ ttsEngine: e.target.value as 'piper' | 'system' })} className={selectCls} aria-label="Narration engine">
-            <option value="piper">Piper — offline neural voice</option>
-            <option value="system">System voice — built into your computer</option>
-          </select>
+          <MenuSelect
+            value={settings.ttsEngine}
+            onChange={(v) => void updateSettings({ ttsEngine: v as 'piper' | 'system' })}
+            ariaLabel="Narration engine"
+            wrapperClassName="relative w-full"
+            triggerClassName={selectCls}
+            options={[
+              { value: 'piper', label: 'Piper — offline neural voice' },
+              { value: 'system', label: 'System voice — built into your computer' },
+            ]}
+          />
           {settings.ttsEngine === 'piper' && (
             <div className="mt-2 space-y-1.5">
               {ttsVoices.map((v) => {
@@ -847,7 +858,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
               </button>
             )}
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-neutral-400">Removing a folder only unregisters it from PDF Library — your files are never touched. Folders are watched automatically: added, renamed, replaced, and deleted PDFs are picked up without a manual rescan.</p>
+          <p className="mt-2 text-xs leading-relaxed text-neutral-400">Removing a folder only unregisters it from Penguin — your files are never touched. Folders are watched automatically: added, renamed, replaced, and deleted PDFs are picked up without a manual rescan.</p>
         </section>
 
         <section>
@@ -936,9 +947,9 @@ export function LibraryShell() {
       <aside className="flex w-[238px] shrink-0 flex-col border-r border-black/[0.07] bg-[#efece3]/70 dark:border-white/[0.07] dark:bg-[#17181c]">
         <div className="px-4 pb-3 pt-4">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-white shadow-sm"><BookOpen className="h-5 w-5" /></span>
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-black/10 dark:bg-white"><PenguinIcon className="h-7 w-7" /></span>
             <div className="min-w-0">
-              <div className="text-sm font-bold leading-tight">PDF Library</div>
+              <div className="text-sm font-bold leading-tight">Penguin</div>
               <div className="truncate text-[11px] text-neutral-500 dark:text-neutral-400" title={libraries.join('\n')}>
                 {libraries.length ? `${visible.length} document${visible.length === 1 ? '' : 's'}` : 'No folder selected'}
               </div>
@@ -980,12 +991,6 @@ export function LibraryShell() {
                 <span className="flex-1 truncate">{c.name}</span>
                 <span className={`text-[11px] tabular-nums ${view === `collection:${c.id}` ? 'text-white/80' : 'text-neutral-400'}`}>{c.documentCount}</span>
               </button>
-              <button
-                onClick={() => setDialog({ kind: 'collection-edit', collection: c })}
-                className="rounded-md p-1 text-neutral-400 opacity-0 hover:bg-black/5 group-hover:opacity-100 dark:hover:bg-white/10" aria-label="Edit collection"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-              </button>
             </div>
           ))}
           {collections.length === 0 && <p className="px-2.5 text-xs text-neutral-400">Create one to group related books.</p>}
@@ -1026,23 +1031,32 @@ export function LibraryShell() {
               </button>
             )}
           </div>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as StatusFilter)} aria-label="Filter by reading status"
-            className="rounded-lg border border-black/10 bg-white px-2 py-2 text-[13px] outline-none focus:border-accent dark:border-white/10 dark:bg-[#1d1f24] [&>option]:dark:bg-[#1d1f24]">
-            <option value="all">All statuses</option>
-            <option value="unread">Unread</option>
-            <option value="reading">Reading</option>
-            <option value="completed">Completed</option>
-            <option value="favorites">Favorites only</option>
-          </select>
-          <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} aria-label="Sort documents"
-            className="rounded-lg border border-black/10 bg-white px-2 py-2 text-[13px] outline-none focus:border-accent dark:border-white/10 dark:bg-[#1d1f24] [&>option]:dark:bg-[#1d1f24]">
-            <option value="title">Sort: Title</option>
-            <option value="author">Sort: Author</option>
-            <option value="added">Sort: Date added</option>
-            <option value="opened">Sort: Last opened</option>
-            <option value="pages">Sort: Pages</option>
-            <option value="size">Sort: File size</option>
-          </select>
+          <MenuSelect
+            value={statusFilter}
+            onChange={(v) => setStatusFilter(v as StatusFilter)}
+            ariaLabel="Filter by reading status"
+            options={[
+              { value: 'all', label: 'All statuses' },
+              { value: 'unread', label: 'Unread' },
+              { value: 'reading', label: 'Reading' },
+              { value: 'completed', label: 'Completed' },
+              { value: 'favorites', label: 'Favorites only' },
+            ]}
+          />
+          <MenuSelect
+            value={sort}
+            onChange={(v) => setSort(v as SortKey)}
+            ariaLabel="Sort documents"
+            align="right"
+            options={[
+              { value: 'title', label: 'Sort: Title' },
+              { value: 'author', label: 'Sort: Author' },
+              { value: 'added', label: 'Sort: Date added' },
+              { value: 'opened', label: 'Sort: Last opened' },
+              { value: 'pages', label: 'Sort: Pages' },
+              { value: 'size', label: 'Sort: File size' },
+            ]}
+          />
           <div className="flex overflow-hidden rounded-lg border border-black/10 dark:border-white/10">
             <button onClick={() => setDisplayMode('grid')} aria-label="Grid view" className={`p-2 ${displayMode === 'grid' ? 'bg-accent text-white' : 'bg-white hover:bg-black/5 dark:bg-[#1d1f24] dark:hover:bg-white/10'}`}>
               <LayoutGrid className="h-4 w-4" />

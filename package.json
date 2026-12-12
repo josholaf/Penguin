@@ -1,8 +1,8 @@
 {
-  "name": "pdf-library",
+  "name": "penguin",
   "version": "1.0.0",
-  "description": "Local-first PDF library and professional PDF reader",
-  "author": "PDF Library",
+  "description": "Penguin — a local-first PDF library and professional PDF reader",
+  "author": "Penguin",
   "main": "dist-electron/electron/main.js",
   "type": "module",
   "scripts": {
@@ -22,9 +22,9 @@
     "rebuild:electron": "node scripts/rebuild-better-sqlite3.mjs"
   },
   "build": {
-    "appId": "com.local.pdflibrary",
-    "productName": "PDF Library",
-    "copyright": "Copyright © 2026 PDF Library",
+    "appId": "com.local.penguin",
+    "productName": "Penguin",
+    "copyright": "Copyright © 2026 Penguin",
     "npmRebuild": false,
     "files": [
       "dist/**",
@@ -53,7 +53,7 @@
           ]
         }
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "artifactName": "${productName}-${version}-${arch}-setup.${ext}",
@@ -61,7 +61,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "PDF Library"
+      "shortcutName": "Penguin"
     },
     "portable": {
       "artifactName": "${productName}-${version}-${arch}-portable.${ext}"

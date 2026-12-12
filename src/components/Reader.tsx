@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, Bookmark, BookmarkPlus, BookOpen, ChevronLeft, ChevronRight,
-  Columns2, Download, Headphones, Highlighter, Loader2, Maximize, MessageSquareText, Minus,
+  Columns2, Copy, Download, Headphones, Highlighter, Loader2, Maximize, MessageSquareText, Minus,
   NotebookPen, PanelLeft, Pause, Play, Plus, Power, Printer, Rows3, Search, Settings2, SkipBack,
   SkipForward, Square, StickyNote, Trash2, Underline, X,
 } from 'lucide-react';
@@ -11,6 +11,7 @@ import type { Annotation as AnnotationRecord, Bookmark as BookmarkRecord, Reader
 import { useLibraryStore } from '../store';
 import { displayTitle, loadPdf, pdfUrlForPath, searchInPdf, type SearchHit } from '../lib/pdf';
 import { SettingsModal } from './Library';
+import { MenuSelect } from './MenuSelect';
 
 interface OutlineEntry { title: string; page: number | null; depth: number }
 interface PageEntry {
@@ -131,6 +132,14 @@ export function Reader({ documentId }: { documentId: string }) {
   useEffect(() => { listenVoiceRef.current = listenVoiceName; try { localStorage.setItem('pdf-lib-listen-voice', listenVoiceName); } catch { /* private mode */ } }, [listenVoiceName]);
   useEffect(() => { ttsEngineRef.current = settings.ttsEngine; }, [settings.ttsEngine]);
   useEffect(() => { ttsPiperVoiceRef.current = settings.ttsPiperVoice; }, [settings.ttsPiperVoice]);
+  // Page layout lives in Settings now; follow changes live while reading.
+  const settingsLayoutSeenRef = useRef(settings.defaultLayout);
+  useEffect(() => {
+    if (settingsLayoutSeenRef.current !== settings.defaultLayout) {
+      settingsLayoutSeenRef.current = settings.defaultLayout;
+      setLayout(settings.defaultLayout);
+    }
+  }, [settings.defaultLayout]);
   useEffect(() => { void window.api?.listTtsVoices().then(setPiperVoices).catch(() => undefined); }, []);
   useEffect(() => { listenSentencesRef.current = listenSentences; }, [listenSentences]);
   useEffect(() => { listenIndexRef.current = listenIndex; }, [listenIndex]);
@@ -855,8 +864,24 @@ export function Reader({ documentId }: { documentId: string }) {
     const last = rects[rects.length - 1];
     const y = rootRect.top + (last.y + last.h) * rootRect.height;
     const x = rootRect.left + last.x * rootRect.width;
-    setSelection({ x: Math.min(x, window.innerWidth - 270), y: Math.min(y + 10, window.innerHeight - 110), text, page: pageNum, rects });
+    setSelection({ x: Math.min(x, window.innerWidth - 350), y: Math.min(y + 10, window.innerHeight - 110), text, page: pageNum, rects });
   }, []);
+
+  const copySelectionText = useCallback(async () => {
+    if (!selection) return;
+    const text = selection.text;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch { /* clipboard API is preferred */ }
+      ta.remove();
+    }
+    setSelection(null);
+  }, [selection]);
 
   const addAnnotation = useCallback(async (type: 'highlight' | 'underline' | 'note', note: string) => {
     const target = noteDraft ?? selection;
@@ -1007,31 +1032,24 @@ export function Reader({ documentId }: { documentId: string }) {
 
           <div className="mx-1 flex items-center gap-0.5">
             <button onClick={() => zoomBy(1 / 1.2)} className={toolbarBtn} title="Zoom out (−)" aria-label="Zoom out"><Minus className="h-4 w-4" /></button>
-            <select
+            <MenuSelect
               value={zoomMode === 'custom' ? `custom-${zoomScale}` : zoomMode}
-              onChange={(e) => {
-                const v = e.target.value;
+              onChange={(v) => {
                 if (v === 'fit-width' || v === 'fit-page') setZoomMode(v);
                 else { setZoomMode('custom'); setZoomScale(parseFloat(v.replace('custom-', ''))); }
               }}
-              className="rounded-md bg-transparent px-1 py-1 text-[13px] tabular-nums outline-none hover:bg-black/[0.04] dark:bg-[#1b1c20] dark:hover:bg-white/[0.06] [&>option]:dark:bg-[#23252b]"
-              aria-label="Zoom level"
-            >
-              <option value="fit-width">Fit width</option>
-              <option value="fit-page">Fit page</option>
-              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((s) => (
-                <option key={s} value={`custom-${s}`}>{Math.round(s * 100)}%</option>
-              ))}
-            </select>
+              ariaLabel="Zoom level"
+              triggerClassName="rounded-md bg-transparent px-1.5 py-1 text-[13px] tabular-nums hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+              options={[
+                { value: 'fit-width', label: 'Fit width' },
+                { value: 'fit-page', label: 'Fit page' },
+                ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((s) => ({ value: `custom-${s}`, label: `${Math.round(s * 100)}%` })),
+              ]}
+            />
             <span className="sr-only">{zoomLabel}</span>
             <button onClick={() => zoomBy(1.2)} className={toolbarBtn} title="Zoom in (+)" aria-label="Zoom in"><Plus className="h-4 w-4" /></button>
           </div>
-
-          <div className="mx-1 flex overflow-hidden rounded-lg border border-black/10 dark:border-white/15" role="group" aria-label="Page layout">
-            <button onClick={() => setLayout('single')} title="Single page (1)" className={`p-2 ${layout === 'single' ? 'bg-accent text-white' : 'hover:bg-black/5 dark:hover:bg-white/10'}`}><Square className="h-4 w-4" /></button>
-            <button onClick={() => setLayout('continuous')} title="Continuous scrolling (2)" className={`p-2 ${layout === 'continuous' ? 'bg-accent text-white' : 'hover:bg-black/5 dark:hover:bg-white/10'}`}><Rows3 className="h-4 w-4" /></button>
-            <button onClick={() => setLayout('two-page')} title="Two-page view (3)" className={`p-2 ${layout === 'two-page' ? 'bg-accent text-white' : 'hover:bg-black/5 dark:hover:bg-white/10'}`}><Columns2 className="h-4 w-4" /></button>
-          </div>
+          {/* Page layout (single / continuous / two-page) lives in Settings now; keys 1/2/3 still switch it. */}
 
           <div className="flex-1" />
 
@@ -1347,64 +1365,66 @@ export function Reader({ documentId }: { documentId: string }) {
                 ><SkipForward className="h-4 w-4" /></button>
                 <button onClick={stopListening} disabled={!listening && listenSentences.length === 0} className="rounded-lg p-2 text-white/80 hover:bg-white/10 disabled:opacity-35" title="Stop" aria-label="Stop narration"><Square className="h-3.5 w-3.5 fill-current" /></button>
                 <button onClick={() => { stopListening(); setListenOpen(false); }} className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/20" title="Turn off voice and close player" aria-label="Turn off voice"><Power className="h-3.5 w-3.5" /> Voice off</button>
-                <select
-                  value={listenRate}
-                  onChange={(e) => {
-                    const r = Number(e.target.value);
+                <MenuSelect
+                  value={String(listenRate)}
+                  onChange={(v) => {
+                    const r = Number(v);
                     setListenRate(r);
                     listenRateRef.current = r;
                     const audio = audioRef.current;
                     if (audio && audio.src) audio.playbackRate = r;
                     else if (listening) speakSentence(listenIndexRef.current);
                   }}
-                  className="rounded-lg bg-white/10 px-2 py-1.5 text-[13px] tabular-nums outline-none [&>option]:bg-[#23252b]"
-                  aria-label="Narration speed"
-                >
-                  {[0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => <option key={r} value={r}>{r}×</option>)}
-                </select>
-                <select
+                  ariaLabel="Narration speed"
+                  direction="up"
+                  triggerClassName="rounded-lg bg-white/10 px-2 py-1.5 text-[13px] tabular-nums text-white"
+                  options={[0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => ({ value: String(r), label: `${r}×` }))}
+                />
+                <MenuSelect
                   value={settings.ttsEngine}
-                  onChange={(e) => {
-                    const v = e.target.value as 'piper' | 'system';
-                    ttsEngineRef.current = v;
-                    void updateSettings({ ttsEngine: v });
+                  onChange={(v) => {
+                    const engine = v as 'piper' | 'system';
+                    ttsEngineRef.current = engine;
+                    void updateSettings({ ttsEngine: engine });
                     if (listening) speakSentence(listenIndexRef.current);
                   }}
-                  className="rounded-lg bg-white/10 px-2 py-1.5 text-[13px] outline-none [&>option]:bg-[#23252b]"
-                  aria-label="Narration engine"
-                  title="Narration engine"
-                >
-                  <option value="piper">Piper (offline)</option>
-                  <option value="system">System voice</option>
-                </select>
+                  ariaLabel="Narration engine"
+                  direction="up"
+                  triggerClassName="rounded-lg bg-white/10 px-2 py-1.5 text-[13px] text-white"
+                  options={[
+                    { value: 'piper', label: 'Piper (offline)' },
+                    { value: 'system', label: 'System voice' },
+                  ]}
+                />
                 {settings.ttsEngine === 'piper' ? (
-                  <select
+                  <MenuSelect
                     value={settings.ttsPiperVoice}
-                    onChange={(e) => {
-                      ttsPiperVoiceRef.current = e.target.value;
-                      void updateSettings({ ttsPiperVoice: e.target.value });
+                    onChange={(v) => {
+                      ttsPiperVoiceRef.current = v;
+                      void updateSettings({ ttsPiperVoice: v });
                       if (listening) speakSentence(listenIndexRef.current);
                     }}
-                    className="min-w-0 max-w-[240px] flex-1 rounded-lg bg-white/10 px-2 py-1.5 text-[13px] outline-none [&>option]:bg-[#23252b]"
-                    aria-label="Piper voice"
-                  >
-                    {piperVoices.length === 0 && <option value={settings.ttsPiperVoice}>{settings.ttsPiperVoice}</option>}
-                    {piperVoices.map((v) => (
-                      <option key={v.id} value={v.id} disabled={!v.installed}>{v.name}{v.installed ? '' : ' — download in Settings'}</option>
-                    ))}
-                  </select>
+                    ariaLabel="Piper voice"
+                    direction="up"
+                    wrapperClassName="relative min-w-0 flex-1 max-w-[240px]"
+                    triggerClassName="w-full rounded-lg bg-white/10 px-2 py-1.5 text-[13px] text-white"
+                    options={piperVoices.length > 0
+                      ? piperVoices.map((v) => ({ value: v.id, label: v.installed ? v.name : `${v.name} — download in Settings`, disabled: !v.installed }))
+                      : [{ value: settings.ttsPiperVoice, label: settings.ttsPiperVoice }]}
+                  />
                 ) : (
-                  <select
+                  <MenuSelect
                     value={listenVoiceName}
-                    onChange={(e) => { setListenVoiceName(e.target.value); listenVoiceRef.current = e.target.value; if (listening) speakSentence(listenIndexRef.current); }}
-                    className="min-w-0 max-w-[220px] flex-1 rounded-lg bg-white/10 px-2 py-1.5 text-[13px] outline-none [&>option]:bg-[#23252b]"
-                    aria-label="Narration voice"
-                  >
-                    <option value="">System default voice</option>
-                    {systemVoices.map((v) => (
-                      <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>
-                    ))}
-                  </select>
+                    onChange={(v) => { setListenVoiceName(v); listenVoiceRef.current = v; if (listening) speakSentence(listenIndexRef.current); }}
+                    ariaLabel="Narration voice"
+                    direction="up"
+                    wrapperClassName="relative min-w-0 flex-1 max-w-[220px]"
+                    triggerClassName="w-full rounded-lg bg-white/10 px-2 py-1.5 text-[13px] text-white"
+                    options={[
+                      { value: '', label: 'System default voice' },
+                      ...systemVoices.map((v) => ({ value: v.name, label: `${v.name} (${v.lang})` })),
+                    ]}
+                  />
                 )}
               </div>
               {listenSentences.length > 0 && (
@@ -1428,6 +1448,9 @@ export function Reader({ documentId }: { documentId: string }) {
               onMouseDown={(e) => e.stopPropagation()}
             >
               <div className="flex items-center gap-0.5">
+                <button onClick={() => void copySelectionText()} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-white hover:bg-white/15" title="Copy selected text">
+                  <Copy className="h-3.5 w-3.5" /> Copy
+                </button>
                 <button onClick={() => void addAnnotation('highlight', '')} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-white hover:bg-white/15">
                   <Highlighter className="h-3.5 w-3.5" style={{ color: activeHighlightColor }} /> Highlight
                 </button>

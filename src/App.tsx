@@ -3,6 +3,7 @@ import { BookOpen, FolderOpen, Library as LibraryIcon, Loader2, MonitorSmartphon
 import { useLibraryStore } from './store';
 import { LibraryShell } from './components/Library';
 import { Reader } from './components/Reader';
+import { PenguinIcon } from './components/PenguinIcon';
 
 function WelcomeScreen() {
   const selectFolder = useLibraryStore((s) => s.selectFolder);
@@ -15,12 +16,12 @@ function WelcomeScreen() {
       <div className="grid w-full max-w-4xl items-center gap-10 md:grid-cols-[1.15fr_1fr]">
         <div>
           <div className="mb-5 flex items-center gap-3">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-white shadow-lift"><BookOpen className="h-6 w-6" /></span>
-            <span className="text-lg font-bold">PDF Library</span>
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white shadow-lift ring-1 ring-black/10"><PenguinIcon className="h-9 w-9" /></span>
+            <span className="text-lg font-bold">Penguin</span>
           </div>
           <h1 className="font-serif text-4xl font-bold leading-tight">Your books,<br />on your computer.</h1>
           <p className="mt-3 max-w-md text-[15px] leading-relaxed text-neutral-600 dark:text-neutral-300">
-            Pick the folder where your PDFs live. PDF Library indexes it in place — no copying,
+            Pick the folder where your PDFs live. Penguin indexes it in place — no copying,
             no uploading — and turns it into a personal library with a proper reading room.
           </p>
           <ul className="mt-6 space-y-3 text-sm text-neutral-600 dark:text-neutral-300">

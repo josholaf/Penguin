@@ -1,7 +1,7 @@
 import {
   app, BrowserWindow, dialog, ipcMain, net, protocol, shell,
 } from 'electron';
-import { watch, type FSWatcher } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { copyFile, mkdir, rename } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,6 +9,8 @@ import { PdfDatabase } from './db.js';
 import { scanLibrary } from './scanner.js';
 import { deleteTtsVoice, downloadTtsVoice, listTtsVoices, synthesizeSpeech, ttsCacheDir } from './tts.js';
 import type { AppSettings, ExtractedMetadata, LibraryState } from '../shared/types.js';
+
+app.setName('Penguin');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rendererRoot = resolve(here, '..', '..', 'dist');
@@ -22,6 +24,32 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null;
 let db: PdfDatabase;
+
+/**
+ * One-time carry-over for the rename to Penguin: if the new profile has no
+ * database yet but an old-profile database exists, copy it across so the
+ * user's library, progress, and collections survive the rename.
+ */
+function migrateProfileIfNeeded(): void {
+  try {
+    const userData = app.getPath('userData');
+    const newDb = join(userData, 'pdf-library.sqlite');
+    if (existsSync(newDb)) return;
+    const appData = app.getPath('appData');
+    for (const oldName of ['pdf-library', 'PDF Library']) {
+      const oldDb = join(appData, oldName, 'pdf-library.sqlite');
+      if (!existsSync(oldDb)) continue;
+      mkdirSync(userData, { recursive: true });
+      for (const suffix of ['', '-wal', '-shm']) {
+        const src = `${oldDb}${suffix}`;
+        if (existsSync(src)) copyFileSync(src, `${newDb}${suffix}`);
+      }
+      break;
+    }
+  } catch {
+    /* best-effort migration only */
+  }
+}
 const watchers = new Map<string, FSWatcher>();
 const scanTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -415,7 +443,7 @@ async function createWindow(): Promise<void> {
     show: false,
     autoHideMenuBar: true,
     backgroundColor: '#f4f2ec',
-    title: 'PDF Library',
+    title: 'Penguin',
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -447,6 +475,7 @@ if (!gotLock) {
   });
 
   void app.whenReady().then(async () => {
+    migrateProfileIfNeeded();
     db = new PdfDatabase(join(app.getPath('userData'), 'pdf-library.sqlite'));
     registerProtocols();
     registerIpc();
@@ -461,7 +490,7 @@ if (!gotLock) {
     void scanAllLibraries().then((s) => broadcastState(s)).catch(() => undefined);
     await createWindow();
   }).catch((err) => {
-    console.error('Failed to start PDF Library:', err);
+    console.error('Failed to start Penguin:', err);
     app.quit();
   });
 
