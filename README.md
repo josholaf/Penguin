@@ -1,20 +1,44 @@
-# PDF Library
+<p align="center">
+  <img src="build/icon.png" width="128" alt="Penguin app icon" />
+</p>
 
-A local-first desktop PDF library and professional reader for Windows.
-Pick a folder containing PDFs and the app indexes it in place — files are
-never copied, moved, or uploaded. Reading progress, bookmarks, highlights,
-notes, collections, and settings are stored locally in SQLite.
+<h1 align="center">Penguin</h1>
 
-Built with Electron, React + TypeScript, Vite, Mozilla PDF.js, SQLite
-(better-sqlite3), Zustand, Tailwind CSS, and Lucide icons. Packaged with
-Electron Builder (NSIS installer + portable executable).
+<p align="center">
+  <strong>Your PDFs. Your folder. Your reader.</strong><br />
+  A calm, local-first library and professional PDF reader for Windows.<br />
+  No uploads. No accounts. No cloud required.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white" alt="Platform: Windows 10/11" />
+  <img src="https://img.shields.io/badge/Electron-47848F?logo=electron&logoColor=white" alt="Built with Electron" />
+  <img src="https://img.shields.io/badge/React_%2B_TypeScript-61DAFB?logo=react&logoColor=black" alt="React and TypeScript" />
+  <img src="https://img.shields.io/badge/100%25-Local--first-2E7D32" alt="100% local-first" />
+</p>
+
+Pick a folder containing PDFs and Penguin indexes it in place — files are
+never copied, moved, or uploaded. Added, renamed, replaced, and deleted
+PDFs are picked up automatically. Reading progress, bookmarks, highlights,
+notes, collections, and settings live locally in SQLite, on your machine,
+under your control.
+
+## Why Penguin
+
+- **Truly local-first** — everything runs on your disk. The only network
+  use is at development/build time; reading never phones home.
+- **Your folder, as-is** — no import step, no duplicate files, no lock-in.
+  Leave Penguin at any time and your PDFs are exactly where you left them.
+- **A proper reading room** — virtualized multi-layout reader, table of
+  contents, in-document search, annotations, collections, and themes.
+- **Listen, too** — text-to-speech narration with downloadable offline
+  Piper voices, or your system's built-in voice.
 
 ## Features
 
 - **Folder-based library** — recursive scan of one or more library folders,
-  with automatic watching: added, renamed, replaced, and deleted PDFs are
-  picked up without a manual rescan (rename detection preserves progress,
-  favorites, bookmarks, and annotations).
+  with automatic watching (rename detection preserves progress, favorites,
+  bookmarks, and annotations).
 - **Library views** — grid and list, Continue Reading shelf, sidebar
   navigation (All, Reading, Recently Added/Opened, Completed, Favorites,
   Collections), search by title/author/subject, sorting, status filters.
@@ -31,6 +55,8 @@ Electron Builder (NSIS installer + portable executable).
 - **Annotations** — highlight selected text in four colours (yellow, green,
   pink, blue — light tints blended so text stays readable), underline,
   and notes; personal bookmarks. All stored locally.
+- **Narration** — listen to documents with system text-to-speech or
+  downloadable offline Piper voices, managed from Settings.
 - **Reader left rail** — slim icon rail (Contents, Search, Bookmarks,
   Notes) toggles each panel in one click; clicking the active icon again
   hides the sidebar.
@@ -38,9 +64,9 @@ Electron Builder (NSIS installer + portable executable).
   favorite, move between collections, export a copy, remove from library
   (original file untouched), or delete via the Recycle Bin.
 - **Collections** — right-click a collection in the sidebar for Edit,
-  Edit icon (searchable picker over all 1,600+ open-source Lucide icons),
-  and Delete.
-  Documents can be moved to a collection from their right-click menu.
+  Edit icon (searchable picker over all 1,600+ open-source Lucide icons,
+  with colour), and Delete. Documents can be moved to a collection from
+  their right-click menu.
 - **Themes** — light, dark, and system, plus four accent colours
   (red, blue, green, violet). Theme and accent are changed in Settings.
 
@@ -58,7 +84,7 @@ Electron Builder (NSIS installer + portable executable).
 | `F` | Fullscreen |
 | `Esc` | Back to library |
 
-## Develop
+## Get started
 
 Prerequisites: Node.js 22+, npm. Python 3 is used only for the helper
 scripts (icon/sample generation).
@@ -89,12 +115,6 @@ Then select the `test-library` folder in the app. The samples include
 embedded metadata, a PDF outline, and a file with no metadata (filename
 fallback).
 
-### Icon
-
-```powershell
-python scripts/make-icon.py   # regenerates build/icon.png (512x512)
-```
-
 ## Build Windows installers
 
 ```powershell
@@ -103,12 +123,14 @@ npm run build:win
 
 Produces in `release/`:
 
-- `PDF Library-<version>-x64-setup.exe` — NSIS installer (per-user or custom path)
-- `PDF Library-<version>-x64-portable.exe` — portable executable, no install
+- `Penguin-<version>-x64-setup.exe` — NSIS installer (per-user or custom path)
+- `Penguin-<version>-x64-portable.exe` — portable executable, no install
 
 For a quick unpacked build (no installer): `npm run pack:dir`.
-Close any running PDF Library window before packaging if native-module
-files are locked by the running app.
+Windows builds automatically fetch the Piper text-to-speech runtime into
+`resources/piper/` (gitignored) via a pre-build script. Close any running
+Penguin window before packaging if native-module files are locked by the
+running app.
 
 ## How it works
 
@@ -124,10 +146,17 @@ React renderer ── library UI + PDF.js reader (virtualized pages, text layer)
   main process, and filesystem access restricted to registered library
   folders (the `pdffile://` protocol refuses paths outside them).
 - **Storage**: SQLite database in the OS app-data folder
-  (`%APPDATA%\PDF Library\pdf-library.sqlite` on Windows). Documents are
-  keyed by file path with rename detection via size + modification time.
+  (`%APPDATA%\Penguin\pdf-library.sqlite` on Windows; an existing
+  PDF Library profile is migrated automatically on first launch).
+  Documents are keyed by file path with rename detection via size +
+  modification time.
 - **Offline**: everything runs locally; the only network use is at
   development/build time.
+
+## Tech stack
+
+Electron · React + TypeScript · Vite · Mozilla PDF.js · SQLite
+(better-sqlite3) · Zustand · Tailwind CSS · Lucide icons · Electron Builder
 
 ## Scripts
 
@@ -140,3 +169,12 @@ React renderer ── library UI + PDF.js reader (virtualized pages, text layer)
 | `npm run rebuild:electron` | Electron-ABI better-sqlite3 prebuild |
 | `npm run build:win` | Windows installer + portable executable |
 | `npm run pack:dir` | Unpacked Windows build in `release/win-unpacked/` |
+
+## App icon
+
+The penguin artwork lives in `build/icon.svg`; regenerate the raster
+icons from the drawing script:
+
+```powershell
+python scripts/make-icon.py   # writes build/icon.png (512x512) + build/icon.ico
+```
