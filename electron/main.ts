@@ -7,6 +7,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PdfDatabase } from './db.js';
 import { scanLibrary } from './scanner.js';
+import { deleteTtsVoice, downloadTtsVoice, listTtsVoices, synthesizeSpeech, ttsCacheDir } from './tts.js';
 import type { AppSettings, ExtractedMetadata, LibraryState } from '../shared/types.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -16,6 +17,7 @@ const preloadPath = join(here, 'preload.js');
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
   { scheme: 'pdffile', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+  { scheme: 'audiofile', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ]);
 
 let mainWindow: BrowserWindow | null = null;
@@ -132,10 +134,48 @@ function registerProtocols(): void {
       return new Response('Not found', { status: 404 });
     }
   });
+
+  // Piper narration cache: audiofile://cache/<sha1>.wav (hash names only).
+  protocol.handle('audiofile', async (request) => {
+    try {
+      const pathname = decodeURIComponent(new URL(request.url).pathname.replace(/^\//, ''));
+      const fileName = pathname.split('/').pop() ?? '';
+      if (!/^[a-f0-9]{40}\.wav$/.test(fileName)) return new Response('Forbidden', { status: 403 });
+      const target = join(ttsCacheDir(), fileName);
+      if (!isPathInside(target, ttsCacheDir())) return new Response('Forbidden', { status: 403 });
+      const upstream = await net.fetch(pathToFileURL(target).toString());
+      const respHeaders = new Headers(upstream.headers);
+      respHeaders.set('Access-Control-Allow-Origin', '*');
+      return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
 }
 
 function registerIpc(): void {
   ipcMain.handle('library:getState', async () => db.getState());
+
+  ipcMain.handle('tts:listVoices', async () => listTtsVoices());
+
+  ipcMain.handle('tts:synthesize', async (_e, text: unknown, voiceId: unknown) => {
+    const cleanText = assertString(text, 'text', 1500);
+    const vid = assertString(voiceId, 'voice', 64);
+    if (!/^[A-Za-z0-9_-]+$/.test(vid)) throw new Error('Invalid voice.');
+    return synthesizeSpeech(cleanText, vid);
+  });
+
+  ipcMain.handle('tts:downloadVoice', async (event, voiceId: unknown) => {
+    const vid = assertString(voiceId, 'voice', 64);
+    return downloadTtsVoice(vid, (p) => {
+      if (!event.sender.isDestroyed()) event.sender.send('tts:download-progress', p);
+    });
+  });
+
+  ipcMain.handle('tts:deleteVoice', async (_e, voiceId: unknown) => {
+    const vid = assertString(voiceId, 'voice', 64);
+    return deleteTtsVoice(vid);
+  });
 
   ipcMain.handle('library:selectFolder', async () => {
     const result = await dialog.showOpenDialog({
@@ -336,6 +376,10 @@ function registerIpc(): void {
     const allowed: Partial<AppSettings> = {};
     if (p.theme === 'light' || p.theme === 'dark' || p.theme === 'system') allowed.theme = p.theme;
     if (p.accent === 'red' || p.accent === 'blue' || p.accent === 'green' || p.accent === 'violet') allowed.accent = p.accent;
+    if (p.ttsEngine === 'piper' || p.ttsEngine === 'system') allowed.ttsEngine = p.ttsEngine;
+    if (typeof p.ttsPiperVoice === 'string' && /^[A-Za-z0-9_-]+$/.test(p.ttsPiperVoice) && p.ttsPiperVoice.length <= 64) {
+      allowed.ttsPiperVoice = p.ttsPiperVoice;
+    }
     if (p.defaultLayout === 'single' || p.defaultLayout === 'continuous' || p.defaultLayout === 'two-page') allowed.defaultLayout = p.defaultLayout;
     if (p.defaultZoomMode === 'fit-width' || p.defaultZoomMode === 'fit-page' || p.defaultZoomMode === 'custom') allowed.defaultZoomMode = p.defaultZoomMode;
     if (typeof p.defaultZoomScale === 'number' && Number.isFinite(p.defaultZoomScale)) {

@@ -31,6 +31,15 @@ const api = {
   updateAnnotationNote: (id: number, note: string) => ipcRenderer.invoke('annotations:updateNote', id, note),
   deleteAnnotation: (id: number) => ipcRenderer.invoke('annotations:delete', id),
   updateSettings: (settings: unknown) => ipcRenderer.invoke('settings:update', settings),
+  listTtsVoices: () => ipcRenderer.invoke('tts:listVoices'),
+  synthesizeSpeech: (text: string, voiceId: string) => ipcRenderer.invoke('tts:synthesize', text, voiceId),
+  downloadTtsVoice: (voiceId: string) => ipcRenderer.invoke('tts:downloadVoice', voiceId),
+  deleteTtsVoice: (voiceId: string) => ipcRenderer.invoke('tts:deleteVoice', voiceId),
+  onTtsDownloadProgress: (cb: (info: any) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, info: any) => cb(info);
+    ipcRenderer.on('tts:download-progress', listener);
+    return () => ipcRenderer.removeListener('tts:download-progress', listener);
+  },
   onLibraryChanged: (cb: (state: any) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, state: any) => cb(state);
     ipcRenderer.on('library:changed', listener);

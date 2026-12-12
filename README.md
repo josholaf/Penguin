@@ -48,14 +48,14 @@ Electron Builder (NSIS installer + portable executable).
 
 | Key | Action |
 | --- | --- |
-| `←` / `→`, `↑` / `↓`, `PageUp` / `PageDown`, `Space` | Previous / next page |
+| `PageUp` / `PageDown`, `↑` / `↓`, `Space` | Slow scroll (smooth) |
+| `←` / `→`, `Home` / `End` | Previous / next page |
 | `+` / `-`, `0` | Zoom in / out, fit width |
 | `Ctrl+F` | Search in document |
 | `B` | Bookmark current page |
 | `T` | Toggle sidebar (or use the left icon rail) |
 | `1` / `2` / `3` | Single / continuous / two-page layout |
 | `F` | Fullscreen |
-| `Home` / `End` | First / last page |
 | `Esc` | Back to library |
 
 ## Develop

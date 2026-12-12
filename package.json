@@ -7,6 +7,8 @@
   "type": "module",
   "scripts": {
     "predev": "node scripts/copy-pdf-assets.mjs",
+    "prebuild:win": "node scripts/download-piper.mjs",
+    "prepack:dir": "node scripts/download-piper.mjs",
     "dev": "concurrently -k -n vite,node,preload,electron -c cyan,magenta,yellow,green \"vite\" \"tsc -p tsconfig.node.json -w\" \"tsc -p tsconfig.preload.json -w\" \"wait-on http://localhost:5173 file:dist-electron/electron/main.js file:dist-electron/electron/preload.js && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
     "prebuild:renderer": "node scripts/copy-pdf-assets.mjs",
     "build:renderer": "vite build",
@@ -33,6 +35,9 @@
       "output": "release"
     },
     "asar": true,
+    "extraResources": [
+      { "from": "resources/piper", "to": "piper" }
+    ],
     "win": {
       "target": [
         {

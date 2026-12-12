@@ -6,6 +6,7 @@ release/
 test-library/
 public/standard_fonts/
 public/cmaps/
+resources/piper/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

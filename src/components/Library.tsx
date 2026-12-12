@@ -6,7 +6,7 @@ import {
   Library as LibraryIcon, List, MoreVertical, NotebookPen, Palette, Pencil, Pill, Plus,
   RefreshCw, Search, Settings as SettingsIcon, Sparkles, Star, Stethoscope, Target, Trash2, X,
 } from 'lucide-react';
-import type { AccentColor, Collection, PdfDocumentRecord } from '@shared/types';
+import type { AccentColor, Collection, PdfDocumentRecord, TtsVoiceInfo } from '@shared/types';
 import { useLibraryStore, type NavView, type SortKey, type StatusFilter } from '../store';
 import { displayTitle, formatFileSize, formatRelativeTime } from '../lib/pdf';
 
@@ -552,13 +552,33 @@ function Dialogs({ dialog, setDialog }: { dialog: DialogState; setDialog: (d: Di
     return (
       <Modal title={`Edit icon — ${collection.name}`} onClose={close}>
         <p className="mb-3 flex items-center gap-2 text-[13px] text-neutral-500 dark:text-neutral-400">
-          <CollectionGlyph icon={icon} color={collection.color} className="h-5 w-5" />
-          Pick a Lucide icon. It appears next to the collection in the sidebar.
+          <CollectionGlyph icon={icon} color={color} className="h-5 w-5" />
+          Pick a Lucide icon and its colour. Both save immediately and appear in the sidebar.
         </p>
-        <IconPicker value={icon} color={collection.color} onChange={(key) => {
+        <IconPicker value={icon} color={color} onChange={(key) => {
           setIcon(key);
-          void run(async () => { await api?.renameCollection(collection.id, collection.name, collection.color, key); });
+          void run(async () => { await api?.renameCollection(collection.id, collection.name, color, key); });
         }} />
+        <label className="mb-1.5 mt-4 block text-xs font-medium text-neutral-600 dark:text-neutral-300">Icon colour</label>
+        <div className="flex items-center gap-2" role="radiogroup" aria-label="Icon colour">
+          {COLLECTION_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              role="radio"
+              aria-checked={color === c}
+              aria-label={`Icon colour ${c}`}
+              title={c}
+              onClick={() => {
+                setColor(c);
+                void run(async () => { await api?.renameCollection(collection.id, collection.name, c, icon); });
+              }}
+              className={`h-8 w-8 rounded-full transition-transform hover:scale-110 ${color === c ? 'ring-2 ring-offset-2 ring-neutral-700 dark:ring-white' : 'ring-1 ring-black/15 dark:ring-white/20'}`}
+              style={{ backgroundColor: c }}
+            />
+          ))}
+          <span className="ml-1 text-sm text-neutral-500">{color}</span>
+        </div>
         {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
       </Modal>
     );
@@ -659,6 +679,17 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const restoreExcluded = useLibraryStore((s) => s.restoreExcluded);
   const rescan = useLibraryStore((s) => s.rescan);
   const loading = useLibraryStore((s) => s.loading);
+  const [ttsVoices, setTtsVoices] = useState<TtsVoiceInfo[]>([]);
+  const [ttsProgress, setTtsProgress] = useState<{ voiceId: string; received: number; total: number } | null>(null);
+  const [ttsBusyId, setTtsBusyId] = useState<string | null>(null);
+  const [ttsError, setTtsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!window.api) return;
+    void window.api.listTtsVoices().then(setTtsVoices).catch(() => undefined);
+    const off = window.api.onTtsDownloadProgress((p) => setTtsProgress(p));
+    return off;
+  }, []);
 
   const selectCls = 'w-full rounded-lg border border-black/15 bg-transparent px-2.5 py-2 text-sm outline-none focus:border-accent dark:border-white/15 [&>option]:dark:bg-[#1d1f24]';
   return (
@@ -712,6 +743,81 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             </div>
             <p className="mt-1.5 text-xs text-neutral-400">Used for buttons, active states, links, and reader highlights across the app.</p>
           </div>
+        </section>
+
+        <section>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Narration voice</h3>
+          <p className="mb-2 text-xs leading-relaxed text-neutral-400">
+            Chapters can be read aloud with the headphones button in the reader. Piper voices are
+            generated fully offline on your computer; packs download once and are stored locally.
+          </p>
+          <select value={settings.ttsEngine} onChange={(e) => void updateSettings({ ttsEngine: e.target.value as 'piper' | 'system' })} className={selectCls} aria-label="Narration engine">
+            <option value="piper">Piper — offline neural voice</option>
+            <option value="system">System voice — built into your computer</option>
+          </select>
+          {settings.ttsEngine === 'piper' && (
+            <div className="mt-2 space-y-1.5">
+              {ttsVoices.map((v) => {
+                const active = settings.ttsPiperVoice === v.id;
+                const progress = ttsProgress?.voiceId === v.id && ttsProgress.total > 0
+                  ? Math.round((ttsProgress.received / ttsProgress.total) * 100) : 0;
+                return (
+                  <div key={v.id} className="rounded-lg bg-black/[0.04] px-2.5 py-2 dark:bg-white/[0.06]">
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-medium">{v.name}</div>
+                        <div className="text-[11px] text-neutral-400">{v.language} · {v.quality} · {v.sizeLabel}{v.bundled ? ' · bundled' : ''}</div>
+                      </div>
+                      {v.installed ? (
+                        <>
+                          {active ? (
+                            <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-white">In use</span>
+                          ) : (
+                            <button onClick={() => void updateSettings({ ttsPiperVoice: v.id })} className="shrink-0 rounded-lg border border-black/15 px-2.5 py-1 text-xs font-medium hover:bg-black/5 dark:border-white/15 dark:hover:bg-white/10">Use</button>
+                          )}
+                          {!v.bundled && (
+                            <button
+                              onClick={() => {
+                                setTtsBusyId(v.id); setTtsError(null);
+                                void window.api?.deleteTtsVoice(v.id)
+                                  .then((list) => {
+                                    setTtsVoices(list);
+                                    if (settings.ttsPiperVoice === v.id) void updateSettings({ ttsPiperVoice: 'en_US-lessac-medium' });
+                                  })
+                                  .catch((e) => setTtsError(e instanceof Error ? e.message : 'Could not delete that voice.'))
+                                  .finally(() => setTtsBusyId(null));
+                              }}
+                              disabled={ttsBusyId !== null}
+                              className="shrink-0 rounded-lg px-2 py-1 text-xs text-red-600 hover:bg-red-50 disabled:opacity-40 dark:hover:bg-red-900/20"
+                            >Delete</button>
+                          )}
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            setTtsBusyId(v.id); setTtsError(null); setTtsProgress({ voiceId: v.id, received: 0, total: 0 });
+                            void window.api?.downloadTtsVoice(v.id)
+                              .then((list) => { setTtsVoices(list); void updateSettings({ ttsPiperVoice: v.id }); })
+                              .catch((e) => setTtsError(e instanceof Error ? e.message : 'Voice download failed.'))
+                              .finally(() => { setTtsBusyId(null); setTtsProgress(null); });
+                          }}
+                          disabled={ttsBusyId !== null}
+                          className="shrink-0 rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+                        >{ttsBusyId === v.id ? 'Downloading…' : 'Download'}</button>
+                      )}
+                    </div>
+                    {ttsBusyId === v.id && (
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/10">
+                        <div className="h-full bg-accent transition-all" style={{ width: `${progress}%` }} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {ttsVoices.length === 0 && <p className="text-[13px] text-neutral-400">Loading voices…</p>}
+              {ttsError && <p className="text-xs text-red-600">{ttsError}</p>}
+            </div>
+          )}
         </section>
 
         <section>

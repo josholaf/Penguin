@@ -67,9 +67,23 @@ export type AccentColor = 'red' | 'blue' | 'green' | 'violet';
 export type ReaderLayout = 'single' | 'continuous' | 'two-page';
 export type ZoomMode = 'fit-width' | 'fit-page' | 'custom';
 
+export interface TtsVoiceInfo {
+  id: string;
+  name: string;
+  language: string;
+  quality: string;
+  sizeLabel: string;
+  installed: boolean;
+  bundled: boolean;
+}
+
+export type TtsEngine = 'piper' | 'system';
+
 export interface AppSettings {
   theme: ThemeMode;
   accent: AccentColor;
+  ttsEngine: TtsEngine;
+  ttsPiperVoice: string;
   defaultLayout: ReaderLayout;
   defaultZoomMode: ZoomMode;
   defaultZoomScale: number; // used when zoomMode = custom, 1 = 100%
@@ -79,6 +93,8 @@ export interface AppSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
   accent: 'red',
+  ttsEngine: 'piper',
+  ttsPiperVoice: 'en_US-lessac-medium',
   defaultLayout: 'continuous',
   defaultZoomMode: 'fit-width',
   defaultZoomScale: 1,
@@ -131,6 +147,11 @@ export interface PdfApi {
   updateAnnotationNote: (id: number, note: string) => Promise<void>;
   deleteAnnotation: (id: number) => Promise<void>;
   updateSettings: (settings: Partial<AppSettings>) => Promise<AppSettings>;
+  listTtsVoices: () => Promise<TtsVoiceInfo[]>;
+  synthesizeSpeech: (text: string, voiceId: string) => Promise<string>;
+  downloadTtsVoice: (voiceId: string) => Promise<TtsVoiceInfo[]>;
+  deleteTtsVoice: (voiceId: string) => Promise<TtsVoiceInfo[]>;
+  onTtsDownloadProgress: (cb: (info: { voiceId: string; received: number; total: number }) => void) => () => void;
   restoreExcluded: () => Promise<LibraryState>;
   onLibraryChanged: (cb: (state: LibraryState) => void) => () => void;
   platform: string;

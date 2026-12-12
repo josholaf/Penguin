@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowLeft, Bookmark, BookmarkPlus, BookOpen, ChevronLeft, ChevronRight,
   Columns2, Download, Headphones, Highlighter, Loader2, Maximize, MessageSquareText, Minus,
-  NotebookPen, PanelLeft, Pause, Play, Plus, Printer, Rows3, Search, Settings2, SkipBack,
+  NotebookPen, PanelLeft, Pause, Play, Plus, Power, Printer, Rows3, Search, Settings2, SkipBack,
   SkipForward, Square, StickyNote, Trash2, Underline, X,
 } from 'lucide-react';
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import { TextLayer } from 'pdfjs-dist';
-import type { Annotation as AnnotationRecord, Bookmark as BookmarkRecord, ReaderLayout, ZoomMode } from '@shared/types';
+import type { Annotation as AnnotationRecord, Bookmark as BookmarkRecord, ReaderLayout, TtsVoiceInfo, ZoomMode } from '@shared/types';
 import { useLibraryStore } from '../store';
 import { displayTitle, loadPdf, pdfUrlForPath, searchInPdf, type SearchHit } from '../lib/pdf';
 import { SettingsModal } from './Library';
@@ -49,6 +49,7 @@ export function Reader({ documentId }: { documentId: string }) {
   const openDocument = useLibraryStore((s) => s.openDocument);
   const patchDocument = useLibraryStore((s) => s.patchDocument);
   const settings = useLibraryStore((s) => s.settings);
+  const updateSettings = useLibraryStore((s) => s.updateSettings);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -91,6 +92,10 @@ export function Reader({ documentId }: { documentId: string }) {
     try { return localStorage.getItem('pdf-lib-listen-voice') || ''; } catch { return ''; }
   });
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [piperVoices, setPiperVoices] = useState<TtsVoiceInfo[]>([]);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsEngineRef = useRef(settings.ttsEngine);
+  const ttsPiperVoiceRef = useRef(settings.ttsPiperVoice);
   const [listenError, setListenError] = useState<string | null>(null);
   const listenTokenRef = useRef(0);
   const listenSentencesRef = useRef<{ text: string; page: number }[]>([]);
@@ -124,6 +129,9 @@ export function Reader({ documentId }: { documentId: string }) {
   useEffect(() => { numPagesRef.current = numPages; }, [numPages]);
   useEffect(() => { listenRateRef.current = listenRate; try { localStorage.setItem('pdf-lib-listen-rate', String(listenRate)); } catch { /* private mode */ } }, [listenRate]);
   useEffect(() => { listenVoiceRef.current = listenVoiceName; try { localStorage.setItem('pdf-lib-listen-voice', listenVoiceName); } catch { /* private mode */ } }, [listenVoiceName]);
+  useEffect(() => { ttsEngineRef.current = settings.ttsEngine; }, [settings.ttsEngine]);
+  useEffect(() => { ttsPiperVoiceRef.current = settings.ttsPiperVoice; }, [settings.ttsPiperVoice]);
+  useEffect(() => { void window.api?.listTtsVoices().then(setPiperVoices).catch(() => undefined); }, []);
   useEffect(() => { listenSentencesRef.current = listenSentences; }, [listenSentences]);
   useEffect(() => { listenIndexRef.current = listenIndex; }, [listenIndex]);
 
@@ -199,7 +207,11 @@ export function Reader({ documentId }: { documentId: string }) {
         div.style.height = `${Math.max(rect.h * 100, 0.4)}%`;
         if (ann.type === 'highlight') {
           div.className = 'pdf-annotation-highlight';
-          div.style.background = `${ann.color}99`;
+          div.style.background = `${ann.color}80`;
+          // Tighten the bar to the glyph line (range rects include full
+          // line-box leading, which made bars overlap adjacent lines).
+          div.style.top = `${(rect.y + rect.h * 0.09) * 100}%`;
+          div.style.height = `${Math.max(rect.h * 0.82 * 100, 0.4)}%`;
         } else if (ann.type === 'underline') {
           div.className = 'pdf-annotation-underline';
           div.style.borderBottomColor = ann.color;
@@ -638,20 +650,17 @@ export function Reader({ documentId }: { documentId: string }) {
   }, []);
 
   const speakSentenceRef = useRef<(index: number) => void>(() => undefined);
-  const speakSentence = useCallback((index: number) => {
-    if (!('speechSynthesis' in window)) return;
-    const sentences = listenSentencesRef.current;
-    const token = ++listenTokenRef.current;
-    window.speechSynthesis.cancel();
-    if (index < 0 || index >= sentences.length) {
+
+  const speakSystemSentence = useCallback((
+    sentence: { text: string; page: number },
+    token: number,
+    advance: () => void,
+  ) => {
+    if (!('speechSynthesis' in window)) {
       setListening(false);
-      setListenIndex(Math.max(0, Math.min(index, sentences.length - 1)));
+      setListenError('No narration voice is available. Install a Piper voice in Settings, or use a system with built-in voices.');
       return;
     }
-    const sentence = sentences[index] as { text: string; page: number };
-    setListenIndex(index);
-    listenIndexRef.current = index;
-    if (sentence.page !== currentPageRef.current) goToPageRef.current(sentence.page);
     let chunk = sentence.text;
     if (chunk.length > 280) {
       const cut = chunk.slice(0, 280);
@@ -663,10 +672,7 @@ export function Reader({ documentId }: { documentId: string }) {
     const chosen = voices.find((v) => v.name === listenVoiceRef.current);
     if (chosen) utter.voice = chosen;
     utter.rate = listenRateRef.current;
-    utter.onend = () => {
-      if (listenTokenRef.current !== token) return;
-      speakSentenceRef.current(index + 1);
-    };
+    utter.onend = advance;
     utter.onerror = (e) => {
       if (listenTokenRef.current !== token) return;
       if (e.error === 'interrupted' || e.error === 'canceled') return;
@@ -676,12 +682,64 @@ export function Reader({ documentId }: { documentId: string }) {
     setListening(true);
     window.speechSynthesis.speak(utter);
   }, []);
+
+  const speakSentence = useCallback((index: number) => {
+    const sentences = listenSentencesRef.current;
+    const token = ++listenTokenRef.current;
+    const prevAudio = audioRef.current;
+    if (prevAudio) {
+      try { prevAudio.pause(); } catch { /* noop */ }
+      prevAudio.onended = null;
+      prevAudio.onerror = null;
+    }
+    try { window.speechSynthesis?.cancel(); } catch { /* noop */ }
+    if (index < 0 || index >= sentences.length) {
+      setListening(false);
+      setListenIndex(Math.max(0, Math.min(index, sentences.length - 1)));
+      return;
+    }
+    const sentence = sentences[index] as { text: string; page: number };
+    setListenIndex(index);
+    listenIndexRef.current = index;
+    if (sentence.page !== currentPageRef.current) goToPageRef.current(sentence.page);
+    const advance = () => {
+      if (listenTokenRef.current === token) speakSentenceRef.current(index + 1);
+    };
+
+    if (ttsEngineRef.current === 'piper' && api) {
+      const voiceId = ttsPiperVoiceRef.current;
+      api.synthesizeSpeech(sentence.text, voiceId).then((fileName) => {
+        if (listenTokenRef.current !== token) return;
+        const audio = audioRef.current ?? new Audio();
+        audioRef.current = audio;
+        audio.onended = advance;
+        audio.onerror = () => {
+          if (listenTokenRef.current === token) speakSystemSentence(sentence, token, advance);
+        };
+        audio.src = `audiofile://cache/${fileName}`;
+        audio.playbackRate = listenRateRef.current;
+        audio.play()
+          .then(() => { if (listenTokenRef.current === token) setListening(true); })
+          .catch(() => { if (listenTokenRef.current === token) speakSystemSentence(sentence, token, advance); });
+        const next = sentences[index + 1];
+        if (next) void api.synthesizeSpeech(next.text, voiceId).catch(() => undefined);
+      }).catch(() => {
+        if (listenTokenRef.current === token) speakSystemSentence(sentence, token, advance);
+      });
+      return;
+    }
+    speakSystemSentence(sentence, token, advance);
+  }, [api, speakSystemSentence]);
   useEffect(() => { speakSentenceRef.current = speakSentence; }, [speakSentence]);
   const goToPageRef = useRef(goToPage);
   useEffect(() => { goToPageRef.current = goToPage; }, [goToPage]);
 
   const stopListening = useCallback(() => {
     listenTokenRef.current++;
+    const audio = audioRef.current;
+    if (audio) {
+      try { audio.pause(); audio.removeAttribute('src'); audio.load(); } catch { /* noop */ }
+    }
     try { window.speechSynthesis?.cancel(); } catch { /* noop */ }
     setListening(false);
   }, []);
@@ -689,7 +747,12 @@ export function Reader({ documentId }: { documentId: string }) {
   const startListening = useCallback(async (fromPage: number, toPage: number, label: string) => {
     const pdf = pdfRef.current;
     if (!pdf || numPagesRef.current === 0) return;
-    if (!('speechSynthesis' in window)) {
+    if (ttsEngineRef.current === 'piper' && !api) {
+      setListenError('The narration engine is unavailable in this preview. Launch the desktop app to listen.');
+      setListenOpen(true);
+      return;
+    }
+    if (ttsEngineRef.current !== 'piper' && !('speechSynthesis' in window)) {
       setListenError('Read-aloud is not available on this system (no operating-system voices were found).');
       setListenOpen(true);
       return;
@@ -739,6 +802,16 @@ export function Reader({ documentId }: { documentId: string }) {
   }, [chapterRangeForPage, startListening]);
 
   const toggleListenPlayback = useCallback(() => {
+    const audio = audioRef.current;
+    if (ttsEngineRef.current === 'piper' && audio && audio.src) {
+      if (!audio.paused) {
+        audio.pause();
+        setListening(false);
+      } else {
+        void audio.play().then(() => setListening(true)).catch(() => undefined);
+      }
+      return;
+    }
     if (!('speechSynthesis' in window)) return;
     if (listening) {
       window.speechSynthesis.pause();
@@ -766,38 +839,19 @@ export function Reader({ documentId }: { documentId: string }) {
     const rects: SelectionPopup['rects'] = [];
     for (const r of Array.from(range.getClientRects())) {
       if (r.width < 1 || r.height < 1) continue;
+      const fx = Math.max(0, (r.left - rootRect.left) / rootRect.width);
+      const fy = Math.max(0, (r.top - rootRect.top) / rootRect.height);
       rects.push({
-        x: Math.max(0, (r.left - rootRect.left) / rootRect.width),
-        y: Math.max(0, (r.top - rootRect.top) / rootRect.height),
-        w: Math.min(1, r.width / rootRect.width),
-        h: Math.min(1, r.height / rootRect.height),
+        x: fx,
+        y: fy,
+        w: Math.max(0, Math.min(1 - fx, r.width / rootRect.width)),
+        h: Math.max(0, Math.min(1 - fy, r.height / rootRect.height)),
       });
     }
     if (rects.length === 0) return;
-    // Chromium can return a client rect that stops short of the final glyphs
-    // when a selection ends at a text node's end inside a transformed span.
-    // Extend the edge rects to their span bounds in that case.
-    try {
-      const nodeEl = (n: Node): HTMLElement | null =>
-        (n instanceof Element ? n : n.parentElement) as HTMLElement | null;
-      const endSpan = nodeEl(range.endContainer)?.closest('span');
-      if (endSpan && range.endOffset >= (range.endContainer.textContent?.length ?? 0)) {
-        const sr = endSpan.getBoundingClientRect();
-        const endFrac = (sr.right - rootRect.left) / rootRect.width;
-        const lastRect = rects[rects.length - 1];
-        if (endFrac > lastRect.x + lastRect.w) lastRect.w = Math.min(1, endFrac) - lastRect.x;
-      }
-      const startSpan = nodeEl(range.startContainer)?.closest('span');
-      if (startSpan && range.startOffset === 0) {
-        const sr = startSpan.getBoundingClientRect();
-        const startFrac = (sr.left - rootRect.left) / rootRect.width;
-        const firstRect = rects[0];
-        if (startFrac < firstRect.x) {
-          firstRect.w += firstRect.x - Math.max(0, startFrac);
-          firstRect.x = Math.max(0, startFrac);
-        }
-      }
-    } catch { /* rects already collected are usable as-is */ }
+    // Trust the browser's own per-line selection rects exactly. (Extending
+    // them to PDF.js text-item bounds made highlights bleed across columns
+    // and past the selected words in multi-column journal layouts.)
     const last = rects[rects.length - 1];
     const y = rootRect.top + (last.y + last.h) * rootRect.height;
     const x = rootRect.left + last.x * rootRect.width;
@@ -851,6 +905,18 @@ export function Reader({ documentId }: { documentId: string }) {
     else void document.documentElement.requestFullscreen().catch(() => undefined);
   }, []);
 
+  /** Smooth slow scroll (PgUp/PgDn, arrows, Space) instead of page jumps. */
+  const slowScroll = useCallback((dir: 1 | -1) => {
+    const container = scrollRef.current;
+    if (!container) return;
+    if (layoutRef.current === 'single') {
+      const max = container.scrollHeight - container.clientHeight;
+      if (dir === 1 && container.scrollTop >= max - 4 && currentPageRef.current < numPagesRef.current) { stepPage(1); return; }
+      if (dir === -1 && container.scrollTop <= 4 && currentPageRef.current > 1) { stepPage(-1); return; }
+    }
+    container.scrollBy({ top: dir * container.clientHeight * 0.45, behavior: 'smooth' });
+  }, [stepPage]);
+
   // ---- keyboard ---------------------------------------------------------
   useEffect(() => {
     const container = scrollRef.current;
@@ -873,9 +939,12 @@ export function Reader({ documentId }: { documentId: string }) {
         setTimeout(() => searchInputRef.current?.focus(), 30);
       } else if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomBy(1.2); }
       else if ((e.ctrlKey || e.metaKey) && e.key === '-') { e.preventDefault(); zoomBy(1 / 1.2); }
-      else if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); stepPage(1); }
-      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); stepPage(-1); }
-      else if (e.key === ' ') { e.preventDefault(); stepPage(1); }
+      // Slow scrolling: PgUp/PgDn, ↑/↓ and Space glide like a normal scroll.
+      else if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); slowScroll(1); }
+      else if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); slowScroll(-1); }
+      // Page-by-page: →/End next page, ←/Home previous page.
+      else if (e.key === 'ArrowRight' || e.key === 'End') { e.preventDefault(); stepPage(1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'Home') { e.preventDefault(); stepPage(-1); }
       else if (e.key === '+' || e.key === '=') zoomBy(1.2);
       else if (e.key === '-') zoomBy(1 / 1.2);
       else if (e.key === '0') { setZoomMode('fit-width'); }
@@ -885,15 +954,13 @@ export function Reader({ documentId }: { documentId: string }) {
       else if (e.key === '1') setLayout('single');
       else if (e.key === '2') setLayout('continuous');
       else if (e.key === '3') setLayout('two-page');
-      else if (e.key === 'Home') goToPage(1);
-      else if (e.key === 'End') goToPage(numPages);
     };
     window.addEventListener('keydown', onKey);
     return () => {
       container?.removeEventListener('mouseup', handleMouseUp);
       window.removeEventListener('keydown', onKey);
     };
-  }, [handleMouseUp, openDocument, stepPage, zoomBy, toggleFullscreen, toggleBookmark, goToPage, numPages]);
+  }, [handleMouseUp, openDocument, stepPage, zoomBy, toggleFullscreen, toggleBookmark, goToPage, numPages, slowScroll]);
 
   if (!doc) {
     return (
@@ -994,7 +1061,13 @@ export function Reader({ documentId }: { documentId: string }) {
             <button onClick={openSearch} className={toolbarBtn} title="Search in document (Ctrl+F)" aria-label="Search in document"><Search className="h-[18px] w-[18px]" /></button>
           )}
           {/* Bookmark-this-page and panel toggles live on the left rail. */}
-          <button onClick={listenFromCurrentChapter} className={toolbarBtn} title="Listen to this chapter (operating-system voice)" aria-label="Listen to this chapter"><Headphones className="h-[18px] w-[18px]" /></button>
+          <button
+            onClick={() => { if (listenOpen) { stopListening(); setListenOpen(false); } else listenFromCurrentChapter(); }}
+            className={listenOpen ? 'rounded-lg bg-accent p-2 text-white shadow-sm hover:bg-accent-hover' : toolbarBtn}
+            title={listenOpen ? 'Turn off voice' : 'Listen to this chapter'} aria-label={listenOpen ? 'Turn off voice' : 'Listen to this chapter'}
+          >
+            {listenOpen ? <Power className="h-[18px] w-[18px]" /> : <Headphones className="h-[18px] w-[18px]" />}
+          </button>
           <button onClick={() => void printCurrentPage()} className={toolbarBtn} title="Print current page" aria-label="Print current page"><Printer className="h-[18px] w-[18px]" /></button>
           <button onClick={() => void api?.exportCopy(doc.id).catch(() => undefined)} className={toolbarBtn} title="Export a copy" aria-label="Export a copy"><Download className="h-[18px] w-[18px]" /></button>
           <button onClick={toggleFullscreen} className={toolbarBtn} title="Fullscreen (F)" aria-label="Fullscreen"><Maximize className="h-[18px] w-[18px]" /></button>
@@ -1273,32 +1346,77 @@ export function Reader({ documentId }: { documentId: string }) {
                   disabled={listenSentences.length === 0} className="rounded-lg p-2 text-white/80 hover:bg-white/10 disabled:opacity-35" title="Next sentence" aria-label="Next sentence"
                 ><SkipForward className="h-4 w-4" /></button>
                 <button onClick={stopListening} disabled={!listening && listenSentences.length === 0} className="rounded-lg p-2 text-white/80 hover:bg-white/10 disabled:opacity-35" title="Stop" aria-label="Stop narration"><Square className="h-3.5 w-3.5 fill-current" /></button>
+                <button onClick={() => { stopListening(); setListenOpen(false); }} className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/20" title="Turn off voice and close player" aria-label="Turn off voice"><Power className="h-3.5 w-3.5" /> Voice off</button>
                 <select
                   value={listenRate}
-                  onChange={(e) => { const r = Number(e.target.value); setListenRate(r); listenRateRef.current = r; if (listening) speakSentence(listenIndexRef.current); }}
+                  onChange={(e) => {
+                    const r = Number(e.target.value);
+                    setListenRate(r);
+                    listenRateRef.current = r;
+                    const audio = audioRef.current;
+                    if (audio && audio.src) audio.playbackRate = r;
+                    else if (listening) speakSentence(listenIndexRef.current);
+                  }}
                   className="rounded-lg bg-white/10 px-2 py-1.5 text-[13px] tabular-nums outline-none [&>option]:bg-[#23252b]"
                   aria-label="Narration speed"
                 >
                   {[0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => <option key={r} value={r}>{r}×</option>)}
                 </select>
                 <select
-                  value={listenVoiceName}
-                  onChange={(e) => { setListenVoiceName(e.target.value); listenVoiceRef.current = e.target.value; if (listening) speakSentence(listenIndexRef.current); }}
-                  className="min-w-0 max-w-[220px] flex-1 rounded-lg bg-white/10 px-2 py-1.5 text-[13px] outline-none [&>option]:bg-[#23252b]"
-                  aria-label="Narration voice"
+                  value={settings.ttsEngine}
+                  onChange={(e) => {
+                    const v = e.target.value as 'piper' | 'system';
+                    ttsEngineRef.current = v;
+                    void updateSettings({ ttsEngine: v });
+                    if (listening) speakSentence(listenIndexRef.current);
+                  }}
+                  className="rounded-lg bg-white/10 px-2 py-1.5 text-[13px] outline-none [&>option]:bg-[#23252b]"
+                  aria-label="Narration engine"
+                  title="Narration engine"
                 >
-                  <option value="">System default voice</option>
-                  {systemVoices.map((v) => (
-                    <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>
-                  ))}
+                  <option value="piper">Piper (offline)</option>
+                  <option value="system">System voice</option>
                 </select>
+                {settings.ttsEngine === 'piper' ? (
+                  <select
+                    value={settings.ttsPiperVoice}
+                    onChange={(e) => {
+                      ttsPiperVoiceRef.current = e.target.value;
+                      void updateSettings({ ttsPiperVoice: e.target.value });
+                      if (listening) speakSentence(listenIndexRef.current);
+                    }}
+                    className="min-w-0 max-w-[240px] flex-1 rounded-lg bg-white/10 px-2 py-1.5 text-[13px] outline-none [&>option]:bg-[#23252b]"
+                    aria-label="Piper voice"
+                  >
+                    {piperVoices.length === 0 && <option value={settings.ttsPiperVoice}>{settings.ttsPiperVoice}</option>}
+                    {piperVoices.map((v) => (
+                      <option key={v.id} value={v.id} disabled={!v.installed}>{v.name}{v.installed ? '' : ' — download in Settings'}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <select
+                    value={listenVoiceName}
+                    onChange={(e) => { setListenVoiceName(e.target.value); listenVoiceRef.current = e.target.value; if (listening) speakSentence(listenIndexRef.current); }}
+                    className="min-w-0 max-w-[220px] flex-1 rounded-lg bg-white/10 px-2 py-1.5 text-[13px] outline-none [&>option]:bg-[#23252b]"
+                    aria-label="Narration voice"
+                  >
+                    <option value="">System default voice</option>
+                    {systemVoices.map((v) => (
+                      <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>
+                    ))}
+                  </select>
+                )}
               </div>
               {listenSentences.length > 0 && (
                 <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-white/15">
                   <div className="h-full bg-accent transition-all" style={{ width: `${Math.round(((listenIndex + 1) / listenSentences.length) * 100)}%` }} />
                 </div>
               )}
-              <p className="mt-1.5 text-[11px] text-white/40">Read aloud with your computer’s built-in voice. Pick a different voice above if available.</p>
+              <p className="mt-1.5 text-[11px] text-white/40">
+                {settings.ttsEngine === 'piper'
+                  ? 'Generated locally with Piper — works offline. Sentences are cached, so replay is instant.'
+                  : 'Read aloud with your computer’s built-in voice. Pick a different voice above if available.'}
+              </p>
             </div>
           )}
 
