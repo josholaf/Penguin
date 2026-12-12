@@ -1377,7 +1377,7 @@ export function Reader({ documentId }: { documentId: string }) {
                     else if (listening) speakSentence(listenIndexRef.current);
                   }}
                   ariaLabel="Narration speed"
-                  direction="up"
+                  direction="up" align="right"
                   triggerClassName="rounded-md bg-white/10 px-1.5 py-1 text-[11px] tabular-nums text-white"
                   options={[0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => ({ value: String(r), label: `${r}×` }))}
                 />
@@ -1390,7 +1390,7 @@ export function Reader({ documentId }: { documentId: string }) {
                     if (listening) speakSentence(listenIndexRef.current);
                   }}
                   ariaLabel="Narration engine"
-                  direction="up"
+                  direction="up" align="right"
                   triggerClassName="rounded-md bg-white/10 px-1.5 py-1 text-[11px] text-white"
                   options={[
                     { value: 'piper', label: 'Piper' },
@@ -1406,7 +1406,7 @@ export function Reader({ documentId }: { documentId: string }) {
                       if (listening) speakSentence(listenIndexRef.current);
                     }}
                     ariaLabel="Piper voice"
-                    direction="up"
+                    direction="up" align="right"
                     wrapperClassName="relative min-w-0 max-w-[150px] flex-1"
                     triggerClassName="w-full rounded-md bg-white/10 px-1.5 py-1 text-[11px] text-white"
                     options={piperVoices.length > 0
@@ -1418,7 +1418,7 @@ export function Reader({ documentId }: { documentId: string }) {
                     value={listenVoiceName}
                     onChange={(v) => { setListenVoiceName(v); listenVoiceRef.current = v; if (listening) speakSentence(listenIndexRef.current); }}
                     ariaLabel="Narration voice"
-                    direction="up"
+                    direction="up" align="right"
                     wrapperClassName="relative min-w-0 max-w-[150px] flex-1"
                     triggerClassName="w-full rounded-md bg-white/10 px-1.5 py-1 text-[11px] text-white"
                     options={[

@@ -86,6 +86,7 @@ export function MenuSelect({
                 role="option"
                 aria-selected={isSelected}
                 disabled={o.disabled}
+                title={o.label}
                 onClick={() => {
                   onChange(o.value);
                   setOpen(false);
