@@ -1324,47 +1324,48 @@ export function Reader({ documentId }: { documentId: string }) {
             </div>
           )}
 
-          {/* Listen player bar */}
+                    {/* Listen player — compact mini card */}
           {listenOpen && (
-            <div className="animate-pop-in absolute bottom-3 left-1/2 z-30 w-[min(740px,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-black/10 bg-[#1b1c20]/95 p-3 text-white shadow-2xl backdrop-blur dark:border-white/10">
+            <div className="animate-pop-in absolute bottom-3 right-3 z-30 w-[min(400px,calc(100%-1.5rem))] rounded-2xl border border-black/10 bg-[#1b1c20]/95 px-3 pb-2.5 pt-2 text-white shadow-2xl backdrop-blur dark:border-white/10">
               <div className="flex items-center gap-2">
-                <Headphones className="h-4 w-4 shrink-0 text-accent" />
-                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{listenChapter || 'Listening'}</span>
-                {listenSentences.length > 0 && (
-                  <span className="shrink-0 text-[11px] tabular-nums text-white/60">
-                    {Math.min(listenIndex + 1, listenSentences.length)} / {listenSentences.length}
-                  </span>
-                )}
-                <button onClick={() => { stopListening(); setListenOpen(false); }} className="rounded-lg p-1.5 text-white/70 hover:bg-white/10 hover:text-white" title="Close player" aria-label="Close listen player"><X className="h-4 w-4" /></button>
-              </div>
-              {listenError ? (
-                <p className="mt-2 text-[13px] leading-relaxed text-amber-200">{listenError}</p>
-              ) : listenSentences.length > 0 ? (
-                <p className="mt-1.5 line-clamp-2 min-h-10 text-[13px] leading-snug text-white/80">
-                  {listenSentences[listenIndex]?.text ?? ''}
-                </p>
-              ) : (
-                <p className="mt-1.5 text-[13px] text-white/60">Preparing narration…</p>
-              )}
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <button
-                  onClick={() => { listenTokenRef.current++; try { window.speechSynthesis?.cancel(); } catch { /* noop */ } speakSentence(Math.max(0, listenIndexRef.current - 1)); }}
-                  disabled={listenSentences.length === 0} className="rounded-lg p-2 text-white/80 hover:bg-white/10 disabled:opacity-35" title="Previous sentence" aria-label="Previous sentence"
-                ><SkipBack className="h-4 w-4" /></button>
                 <button
                   onClick={toggleListenPlayback}
                   disabled={listenSentences.length === 0}
-                  className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-white shadow hover:bg-accent-hover disabled:opacity-40"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-white shadow hover:bg-accent-hover disabled:opacity-40"
                   title={listening ? 'Pause' : 'Play'} aria-label={listening ? 'Pause narration' : 'Play narration'}
                 >
-                  {listening ? <Pause className="h-4 w-4 fill-current" /> : <Play className="ml-0.5 h-4 w-4 fill-current" />}
+                  {listening ? <Pause className="h-3.5 w-3.5 fill-current" /> : <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />}
                 </button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="min-w-0 truncate text-xs font-semibold">{listenChapter || 'Listening'}</span>
+                    {listenSentences.length > 0 && (
+                      <span className="shrink-0 text-[10px] tabular-nums text-white/50">
+                        {Math.min(listenIndex + 1, listenSentences.length)}/{listenSentences.length}
+                      </span>
+                    )}
+                  </div>
+                  {listenError ? (
+                    <p className="truncate text-[11px] text-amber-200" title={listenError}>{listenError}</p>
+                  ) : (
+                    <p className="truncate text-[11px] leading-snug text-white/65">
+                      {listenSentences.length > 0 ? (listenSentences[listenIndex]?.text ?? '') : 'Preparing narration…'}
+                    </p>
+                  )}
+                </div>
+                <button onClick={() => { stopListening(); setListenOpen(false); }} className="shrink-0 rounded-lg p-1.5 text-white/75 hover:bg-white/10 hover:text-white" title="Turn off voice" aria-label="Turn off voice"><Power className="h-3.5 w-3.5" /></button>
+              </div>
+              <div className="mt-1.5 flex items-center gap-1">
+                <button
+                  onClick={() => { listenTokenRef.current++; try { window.speechSynthesis?.cancel(); } catch { /* noop */ } speakSentence(Math.max(0, listenIndexRef.current - 1)); }}
+                  disabled={listenSentences.length === 0} className="rounded-md p-1.5 text-white/75 hover:bg-white/10 disabled:opacity-35" title="Previous sentence" aria-label="Previous sentence"
+                ><SkipBack className="h-3.5 w-3.5" /></button>
                 <button
                   onClick={() => { listenTokenRef.current++; try { window.speechSynthesis?.cancel(); } catch { /* noop */ } speakSentence(listenIndexRef.current + 1); }}
-                  disabled={listenSentences.length === 0} className="rounded-lg p-2 text-white/80 hover:bg-white/10 disabled:opacity-35" title="Next sentence" aria-label="Next sentence"
-                ><SkipForward className="h-4 w-4" /></button>
-                <button onClick={stopListening} disabled={!listening && listenSentences.length === 0} className="rounded-lg p-2 text-white/80 hover:bg-white/10 disabled:opacity-35" title="Stop" aria-label="Stop narration"><Square className="h-3.5 w-3.5 fill-current" /></button>
-                <button onClick={() => { stopListening(); setListenOpen(false); }} className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/20" title="Turn off voice and close player" aria-label="Turn off voice"><Power className="h-3.5 w-3.5" /> Voice off</button>
+                  disabled={listenSentences.length === 0} className="rounded-md p-1.5 text-white/75 hover:bg-white/10 disabled:opacity-35" title="Next sentence" aria-label="Next sentence"
+                ><SkipForward className="h-3.5 w-3.5" /></button>
+                <button onClick={stopListening} disabled={!listening && listenSentences.length === 0} className="rounded-md p-1.5 text-white/75 hover:bg-white/10 disabled:opacity-35" title="Stop" aria-label="Stop narration"><Square className="h-3 w-3 fill-current" /></button>
+                <div className="flex-1" />
                 <MenuSelect
                   value={String(listenRate)}
                   onChange={(v) => {
@@ -1377,7 +1378,7 @@ export function Reader({ documentId }: { documentId: string }) {
                   }}
                   ariaLabel="Narration speed"
                   direction="up"
-                  triggerClassName="rounded-lg bg-white/10 px-2 py-1.5 text-[13px] tabular-nums text-white"
+                  triggerClassName="rounded-md bg-white/10 px-1.5 py-1 text-[11px] tabular-nums text-white"
                   options={[0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => ({ value: String(r), label: `${r}×` }))}
                 />
                 <MenuSelect
@@ -1390,10 +1391,10 @@ export function Reader({ documentId }: { documentId: string }) {
                   }}
                   ariaLabel="Narration engine"
                   direction="up"
-                  triggerClassName="rounded-lg bg-white/10 px-2 py-1.5 text-[13px] text-white"
+                  triggerClassName="rounded-md bg-white/10 px-1.5 py-1 text-[11px] text-white"
                   options={[
-                    { value: 'piper', label: 'Piper (offline)' },
-                    { value: 'system', label: 'System voice' },
+                    { value: 'piper', label: 'Piper' },
+                    { value: 'system', label: 'System' },
                   ]}
                 />
                 {settings.ttsEngine === 'piper' ? (
@@ -1406,8 +1407,8 @@ export function Reader({ documentId }: { documentId: string }) {
                     }}
                     ariaLabel="Piper voice"
                     direction="up"
-                    wrapperClassName="relative min-w-0 flex-1 max-w-[240px]"
-                    triggerClassName="w-full rounded-lg bg-white/10 px-2 py-1.5 text-[13px] text-white"
+                    wrapperClassName="relative min-w-0 max-w-[150px] flex-1"
+                    triggerClassName="w-full rounded-md bg-white/10 px-1.5 py-1 text-[11px] text-white"
                     options={piperVoices.length > 0
                       ? piperVoices.map((v) => ({ value: v.id, label: v.installed ? v.name : `${v.name} — download in Settings`, disabled: !v.installed }))
                       : [{ value: settings.ttsPiperVoice, label: settings.ttsPiperVoice }]}
@@ -1418,29 +1419,24 @@ export function Reader({ documentId }: { documentId: string }) {
                     onChange={(v) => { setListenVoiceName(v); listenVoiceRef.current = v; if (listening) speakSentence(listenIndexRef.current); }}
                     ariaLabel="Narration voice"
                     direction="up"
-                    wrapperClassName="relative min-w-0 flex-1 max-w-[220px]"
-                    triggerClassName="w-full rounded-lg bg-white/10 px-2 py-1.5 text-[13px] text-white"
+                    wrapperClassName="relative min-w-0 max-w-[150px] flex-1"
+                    triggerClassName="w-full rounded-md bg-white/10 px-1.5 py-1 text-[11px] text-white"
                     options={[
-                      { value: '', label: 'System default voice' },
+                      { value: '', label: 'System default' },
                       ...systemVoices.map((v) => ({ value: v.name, label: `${v.name} (${v.lang})` })),
                     ]}
                   />
                 )}
               </div>
               {listenSentences.length > 0 && (
-                <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-white/15">
+                <div className="mt-2 h-0.5 overflow-hidden rounded-full bg-white/15">
                   <div className="h-full bg-accent transition-all" style={{ width: `${Math.round(((listenIndex + 1) / listenSentences.length) * 100)}%` }} />
                 </div>
               )}
-              <p className="mt-1.5 text-[11px] text-white/40">
-                {settings.ttsEngine === 'piper'
-                  ? 'Generated locally with Piper — works offline. Sentences are cached, so replay is instant.'
-                  : 'Read aloud with your computer’s built-in voice. Pick a different voice above if available.'}
-              </p>
             </div>
           )}
 
-          {/* Selection popup */}
+{/* Selection popup */}
           {selection && (
             <div
               className="animate-pop-in fixed z-50 rounded-xl border border-black/10 bg-[#1b1c20] p-1.5 shadow-2xl"
