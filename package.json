@@ -35,6 +35,14 @@
       "output": "release"
     },
     "asar": true,
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "josholaf",
+        "repo": "Penguin",
+        "releaseType": "release"
+      }
+    ],
     "extraResources": [
       { "from": "resources/piper", "to": "piper" }
     ],

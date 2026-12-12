@@ -1,0 +1,93 @@
+# Build the Windows installers and publish a GitHub Release.
+# Trigger: push a version tag (e.g. v1.0.0). Manual runs only upload artifacts.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fetch Electron-ABI better-sqlite3 prebuild
+        run: npm run rebuild:electron
+
+      # npm run build:win runs the prebuild:win hook first, which downloads
+      # the Piper TTS engine + bundled voice into resources/piper/.
+      - name: Build Windows installers
+        run: npm run build:win -- --publish never
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: penguin-windows-${{ github.ref_name }}
+          path: |
+            release/*.exe
+            release/latest.yml
+            release/*.blockmap
+          if-no-files-found: warn
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: false
+          files: |
+            release/*.exe
+            release/latest.yml
+            release/*.blockmap
+          body: |
+            ## Penguin ${{ github.ref_name }} — first public release
+
+            **Your PDFs. Your folder. Your reader.**
+
+            Penguin is a calm, local-first PDF library and professional
+            reader for Windows. Pick the folder where your PDFs live and
+            Penguin indexes it in place — files are never copied, moved,
+            or uploaded. No accounts. No cloud required.
+
+            ### Highlights
+
+            - Folder-based library with automatic watching: added,
+              renamed, replaced, and deleted PDFs are picked up without
+              a manual rescan.
+            - Professional reader: single-page, continuous-scroll, and
+              two-page layouts, virtualized rendering, table of contents,
+              and in-document text search.
+            - Reading progress, highlights, notes, bookmarks, and
+              collections — all stored locally in SQLite.
+            - Listen along with text-to-speech narration: downloadable
+              offline Piper voices, or your system's built-in voice.
+            - Light, dark, and system themes with four accent colours.
+
+            ### Downloads
+
+            - `Penguin-${{ github.ref_name }}-x64-setup.exe` — NSIS
+              installer (per-user or custom install path)
+            - `Penguin-${{ github.ref_name }}-x64-portable.exe` —
+              portable executable, no installation required
+
+            Both builds are 64-bit Windows 10/11. Everything runs
+            locally; the only network use is downloading optional
+            text-to-speech voices you choose in Settings.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
