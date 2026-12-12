@@ -172,9 +172,10 @@ Electron · React + TypeScript · Vite · Mozilla PDF.js · SQLite
 
 ## App icon
 
-The penguin artwork lives in `build/icon.svg`; regenerate the raster
-icons from the drawing script:
+The penguin artwork ships as `build/icon.ico` (multi-size Windows icon,
+vector source in `build/icon.svg`). `build/icon.png` — used above and by
+packaging — is exported from the ICO's largest frame:
 
 ```powershell
-python scripts/make-icon.py   # writes build/icon.png (512x512) + build/icon.ico
+python scripts/make-icon.py   # writes build/icon.png from build/icon.ico
 ```
