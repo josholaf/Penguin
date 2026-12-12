@@ -45,11 +45,12 @@ under your control.
 - **Metadata & covers** — title, author, subject, page count, and creation
   date extracted with PDF.js; first-page thumbnails generated in the
   background. Missing metadata falls back to the filename.
-- **Professional reader** — single-page, continuous-scroll, and two-page
-  layouts; fit-width / fit-page / percentage zoom; virtualized rendering
-  (only nearby pages are kept in memory); selectable text; table of
-  contents from the PDF outline; in-document text search with hit list;
-  fullscreen; print current page; export a copy.
+- **Professional reader** — Mozilla’s official PDF.js viewer (the
+  Firefox-style interface: thumbnail/outline sidebar, find bar, zoom menu,
+  secondary toolbar) embedded same-origin and bridged to Penguin for
+  progress, highlights, and narration. Page layout (single / continuous /
+  two-page) is set in Settings and applies live; selectable text with
+  word-trimmed, column-aware highlighting/copying.
 - **Reading progress** — saved automatically per document and restored on
   reopen.
 - **Annotations** — highlight selected text in four colours (yellow, green,

@@ -126,15 +126,47 @@ function stopWatching(libraryPath: string): void {
   scanTimers.delete(libraryPath);
 }
 
+async function serveLocalPdf(request: Request, abs: string): Promise<Response> {
+  try {
+    const headers: Record<string, string> = {};
+    const range = request.headers.get('range');
+    if (range) headers.range = range;
+    const upstream = await net.fetch(pathToFileURL(abs).toString(), { headers });
+    const respHeaders = new Headers(upstream.headers);
+    respHeaders.set('Access-Control-Allow-Origin', '*');
+    respHeaders.set('Access-Control-Allow-Headers', 'Range, Content-Type');
+    respHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+    return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
+}
+
 function registerProtocols(): void {
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);
     const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    // Same-origin PDF route for the embedded Mozilla viewer:
+    // app://-/pdf/<percent-encoded absolute path>
+    if (rel.startsWith('pdf/')) {
+      try {
+        return await serveLocalPdf(request, assertInsideLibrary(decodeURIComponent(rel.slice(4))));
+      } catch {
+        return new Response('Forbidden', { status: 403 });
+      }
+    }
     let target = resolve(rendererRoot, rel === '' ? 'index.html' : rel);
     if (!isPathInside(target, rendererRoot)) target = join(rendererRoot, 'index.html');
     try {
       return await net.fetch(pathToFileURL(target).toString());
     } catch {
+      // Dev fallback: stream Mozilla viewer assets from the Vite server.
+      const devUrl = process.env.VITE_DEV_SERVER_URL;
+      if (devUrl && rel.startsWith('pdfjs-dist/')) {
+        try {
+          return await net.fetch(`${devUrl.replace(/\/$/, '')}/${rel}`);
+        } catch { /* fall through to index */ }
+      }
       return net.fetch(pathToFileURL(join(rendererRoot, 'index.html')).toString());
     }
   });
@@ -148,19 +180,7 @@ function registerProtocols(): void {
     } catch {
       return new Response('Forbidden', { status: 403 });
     }
-    try {
-      const headers: Record<string, string> = {};
-      const range = request.headers.get('range');
-      if (range) headers.range = range;
-      const upstream = await net.fetch(pathToFileURL(abs).toString(), { headers });
-      const respHeaders = new Headers(upstream.headers);
-      respHeaders.set('Access-Control-Allow-Origin', '*');
-      respHeaders.set('Access-Control-Allow-Headers', 'Range, Content-Type');
-      respHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
-      return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
-    } catch {
-      return new Response('Not found', { status: 404 });
-    }
+    return serveLocalPdf(request, abs);
   });
 
   // Piper narration cache: audiofile://cache/<sha1>.wav (hash names only).
