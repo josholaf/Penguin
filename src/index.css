@@ -1,0 +1,116 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root {
+  height: 100%;
+}
+
+/* Accent themes (Settings → Accent colour). RGB channels so Tailwind
+   opacity modifiers (bg-accent/10) keep working. */
+:root {
+  --accent-rgb: 180 35 24;
+  --accent-hover-rgb: 154 29 20;
+}
+:root[data-accent='blue'] {
+  --accent-rgb: 23 92 211;
+  --accent-hover-rgb: 20 73 168;
+}
+:root[data-accent='green'] {
+  --accent-rgb: 6 118 71;
+  --accent-hover-rgb: 5 96 58;
+}
+:root[data-accent='violet'] {
+  --accent-rgb: 105 65 198;
+  --accent-hover-rgb: 85 47 165;
+}
+
+body {
+  @apply bg-[#f4f2ec] text-[#1c1e21] antialiased dark:bg-[#141518] dark:text-[#e8e6e1];
+  font-family: Inter, system-ui, 'Segoe UI', sans-serif;
+  overscroll-behavior: none;
+}
+
+/* Slim, unobtrusive scrollbars */
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: rgba(120, 118, 110, 0.35);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover { background: rgba(120, 118, 110, 0.6); background-clip: padding-box; }
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+/* ---- PDF.js text layer (matches rendering in pdfjs-dist TextLayer) ---- */
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: 1;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+}
+.pdf-text-layer span,
+.pdf-text-layer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.pdf-text-layer .markedContent { top: 0; height: 0; }
+.pdf-text-layer span.markedContent.top,
+.pdf-text-layer span.markedContent.bottom { padding: 0; }
+.pdf-text-layer ::selection { background: rgba(180, 35, 24, 0.28); }
+.pdf-text-layer .pdf-search-hit {
+  /* The UA stylesheet gives <mark> a black color; keep it transparent like
+     the surrounding text layer so only the page's own glyphs show. */
+  color: transparent;
+  background: rgba(250, 204, 21, 0.55);
+  border-radius: 2px;
+}
+
+/* Annotation overlays sit above the text layer but let selections pass through. */
+.pdf-annotations {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.pdf-annotation-highlight {
+  position: absolute;
+  border-radius: 2px;
+  /* Pages are light in both UI themes; multiply keeps dark text dark and
+     readable under any highlight tint. */
+  mix-blend-mode: multiply;
+}
+.pdf-annotation-underline {
+  position: absolute;
+  border-bottom: 2px solid;
+}
+.pdf-annotation-note-marker {
+  position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in { animation: fadeIn 160ms ease-out both; }
+
+@keyframes popIn {
+  from { opacity: 0; transform: scale(0.97) translateY(2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.animate-pop-in { animation: popIn 140ms ease-out both; }

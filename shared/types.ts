@@ -1,0 +1,144 @@
+export interface PdfDocumentRecord {
+  id: string;
+  libraryId: number;
+  path: string;
+  filename: string;
+  title: string | null;
+  author: string | null;
+  subject: string | null;
+  pages: number | null;
+  fileSize: number;
+  mtimeMs: number;
+  creationDate: string | null;
+  addedAt: number;
+  lastOpenedAt: number | null;
+  lastPage: number;
+  progress: number; // 0..1
+  favorite: boolean;
+  removed: boolean;
+  missing: boolean;
+  thumbnail: string | null; // data URL (jpeg)
+  metadataExtracted: boolean;
+  error: string | null;
+  collectionIds: number[];
+}
+
+export interface Collection {
+  id: number;
+  name: string;
+  color: string;
+  /** Lucide icon key chosen by the user (see COLLECTION_ICONS in the renderer). */
+  icon: string;
+  createdAt: number;
+  documentCount: number;
+}
+
+export interface Bookmark {
+  id: number;
+  documentId: string;
+  page: number;
+  label: string;
+  createdAt: number;
+}
+
+export type AnnotationType = 'highlight' | 'underline' | 'note';
+
+export interface AnnotationRect {
+  x: number; // fraction of page width 0..1
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Annotation {
+  id: number;
+  documentId: string;
+  page: number;
+  type: AnnotationType;
+  text: string;
+  color: string;
+  rects: AnnotationRect[];
+  note: string;
+  createdAt: number;
+}
+
+export type ThemeMode = 'light' | 'dark' | 'system';
+export type AccentColor = 'red' | 'blue' | 'green' | 'violet';
+export type ReaderLayout = 'single' | 'continuous' | 'two-page';
+export type ZoomMode = 'fit-width' | 'fit-page' | 'custom';
+
+export interface AppSettings {
+  theme: ThemeMode;
+  accent: AccentColor;
+  defaultLayout: ReaderLayout;
+  defaultZoomMode: ZoomMode;
+  defaultZoomScale: number; // used when zoomMode = custom, 1 = 100%
+  showThumbnails: boolean;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  theme: 'system',
+  accent: 'red',
+  defaultLayout: 'continuous',
+  defaultZoomMode: 'fit-width',
+  defaultZoomScale: 1,
+  showThumbnails: true,
+};
+
+export interface LibraryState {
+  libraries: string[];
+  documents: PdfDocumentRecord[];
+  collections: Collection[];
+  settings: AppSettings;
+  excludedCount: number;
+  stats: { documentCount: number; totalSize: number; readingCount: number; completedCount: number };
+}
+
+export interface ExtractedMetadata {
+  title: string | null;
+  author: string | null;
+  subject: string | null;
+  pages: number | null;
+  creationDate: string | null;
+}
+
+export interface PdfApi {
+  getState: () => Promise<LibraryState>;
+  selectFolder: () => Promise<LibraryState | null>;
+  rescan: () => Promise<LibraryState>;
+  removeLibrary: (path: string) => Promise<LibraryState>;
+  updateMetadata: (id: string, meta: ExtractedMetadata, thumbnail: string | null, error: string | null) => Promise<void>;
+  setProgress: (id: string, page: number, progress: number) => Promise<void>;
+  touchOpened: (id: string) => Promise<PdfDocumentRecord | null>;
+  setFavorite: (id: string, favorite: boolean) => Promise<void>;
+  renameFile: (id: string, newFilename: string) => Promise<LibraryState>;
+  removeFromLibrary: (id: string) => Promise<LibraryState>;
+  deleteFile: (id: string) => Promise<LibraryState>;
+  reveal: (id: string) => Promise<void>;
+  exportCopy: (id: string) => Promise<boolean>;
+  createCollection: (name: string, color: string, icon?: string) => Promise<Collection>;
+  renameCollection: (id: number, name: string, color: string, icon?: string) => Promise<void>;
+  deleteCollection: (id: number) => Promise<LibraryState>;
+  setCollectionMembership: (documentId: string, collectionId: number, assigned: boolean) => Promise<void>;
+  listBookmarks: (documentId: string) => Promise<Bookmark[]>;
+  addBookmark: (documentId: string, page: number, label: string) => Promise<Bookmark>;
+  deleteBookmark: (id: number) => Promise<void>;
+  listAnnotations: (documentId: string) => Promise<Annotation[]>;
+  addAnnotation: (input: {
+    documentId: string; page: number; type: AnnotationType; text: string; color: string;
+    rects: AnnotationRect[]; note: string;
+  }) => Promise<Annotation>;
+  updateAnnotationNote: (id: number, note: string) => Promise<void>;
+  deleteAnnotation: (id: number) => Promise<void>;
+  updateSettings: (settings: Partial<AppSettings>) => Promise<AppSettings>;
+  restoreExcluded: () => Promise<LibraryState>;
+  onLibraryChanged: (cb: (state: LibraryState) => void) => () => void;
+  platform: string;
+  isElectron: boolean;
+}
+
+declare global {
+  interface Window {
+    api?: PdfApi;
+  }
+}

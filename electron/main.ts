@@ -1,0 +1,437 @@
+import {
+  app, BrowserWindow, dialog, ipcMain, net, protocol, shell,
+} from 'electron';
+import { watch, type FSWatcher } from 'node:fs';
+import { copyFile, mkdir, rename } from 'node:fs/promises';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { PdfDatabase } from './db.js';
+import { scanLibrary } from './scanner.js';
+import type { AppSettings, ExtractedMetadata, LibraryState } from '../shared/types.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const rendererRoot = resolve(here, '..', '..', 'dist');
+const preloadPath = join(here, 'preload.js');
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: 'pdffile', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+]);
+
+let mainWindow: BrowserWindow | null = null;
+let db: PdfDatabase;
+const watchers = new Map<string, FSWatcher>();
+const scanTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function isPathInside(child: string, parent: string): boolean {
+  const c = resolve(child).toLowerCase();
+  const p = resolve(parent).toLowerCase();
+  return c === p || c.startsWith(p + sep);
+}
+
+function assertInsideLibrary(p: string): string {
+  const abs = resolve(p);
+  for (const lib of db.listLibraries()) {
+    if (isPathInside(abs, lib.path)) return abs;
+  }
+  throw new Error('Path is outside the configured library folders.');
+}
+
+function assertString(value: unknown, field: string, max = 500): string {
+  if (typeof value !== 'string') throw new Error(`Invalid ${field}.`);
+  const s = value.trim();
+  if (s.length > max) throw new Error(`${field} is too long.`);
+  return s;
+}
+
+function docPathOrThrow(id: unknown): { id: string; path: string } {
+  const docId = assertString(id, 'document id', 100);
+  const row = db.getDocument(docId);
+  if (!row) throw new Error('Document not found.');
+  return { id: row.id, path: assertInsideLibrary(row.path) };
+}
+
+async function scanAllLibraries(): Promise<LibraryState> {
+  for (const lib of db.listLibraries()) {
+    try { await scanLibrary(db, lib.path); } catch { /* per-library failures are non-fatal */ }
+  }
+  return db.getState();
+}
+
+function broadcastState(state?: LibraryState): void {
+  const payload = state ?? db.getState();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('library:changed', payload);
+  }
+}
+
+function scheduleScan(libraryPath: string): void {
+  const existing = scanTimers.get(libraryPath);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    scanTimers.delete(libraryPath);
+    void scanLibrary(db, libraryPath)
+      .then(() => broadcastState())
+      .catch(() => { /* watcher errors are non-fatal */ });
+  }, 800);
+  scanTimers.set(libraryPath, timer);
+}
+
+function startWatching(libraryPath: string): void {
+  if (watchers.has(libraryPath)) return;
+  try {
+    const w = watch(libraryPath, { recursive: true }, () => scheduleScan(libraryPath));
+    w.on('error', () => { /* folder may be removed; manual rescan remains available */ });
+    watchers.set(libraryPath, w);
+  } catch {
+    /* recursive watch unsupported here; manual rescan still works */
+  }
+}
+
+function stopWatching(libraryPath: string): void {
+  watchers.get(libraryPath)?.close();
+  watchers.delete(libraryPath);
+  const t = scanTimers.get(libraryPath);
+  if (t) clearTimeout(t);
+  scanTimers.delete(libraryPath);
+}
+
+function registerProtocols(): void {
+  protocol.handle('app', async (request) => {
+    const url = new URL(request.url);
+    const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    let target = resolve(rendererRoot, rel === '' ? 'index.html' : rel);
+    if (!isPathInside(target, rendererRoot)) target = join(rendererRoot, 'index.html');
+    try {
+      return await net.fetch(pathToFileURL(target).toString());
+    } catch {
+      return net.fetch(pathToFileURL(join(rendererRoot, 'index.html')).toString());
+    }
+  });
+
+  protocol.handle('pdffile', async (request) => {
+    let abs: string;
+    try {
+      // URL form: pdffile://doc/<percent-encoded absolute path>
+      const pathname = new URL(request.url).pathname.replace(/^\//, '');
+      abs = assertInsideLibrary(decodeURIComponent(pathname));
+    } catch {
+      return new Response('Forbidden', { status: 403 });
+    }
+    try {
+      const headers: Record<string, string> = {};
+      const range = request.headers.get('range');
+      if (range) headers.range = range;
+      const upstream = await net.fetch(pathToFileURL(abs).toString(), { headers });
+      const respHeaders = new Headers(upstream.headers);
+      respHeaders.set('Access-Control-Allow-Origin', '*');
+      respHeaders.set('Access-Control-Allow-Headers', 'Range, Content-Type');
+      respHeaders.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+      return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
+  });
+}
+
+function registerIpc(): void {
+  ipcMain.handle('library:getState', async () => db.getState());
+
+  ipcMain.handle('library:selectFolder', async () => {
+    const result = await dialog.showOpenDialog({
+      title: 'Select a folder containing PDF documents',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || result.filePaths.length === 0) return null;
+    const folder = result.filePaths[0];
+    db.addLibrary(folder);
+    await scanLibrary(db, folder);
+    startWatching(folder);
+    const state = db.getState();
+    broadcastState(state);
+    return state;
+  });
+
+  ipcMain.handle('library:rescan', async () => {
+    const state = await scanAllLibraries();
+    broadcastState(state);
+    return state;
+  });
+
+  ipcMain.handle('library:remove', async (_e, p: unknown) => {
+    const folder = assertString(p, 'folder', 1000);
+    stopWatching(folder);
+    db.removeLibrary(folder);
+    const state = db.getState();
+    broadcastState(state);
+    return state;
+  });
+
+  ipcMain.handle('library:restoreExcluded', async () => {
+    db.restoreExcluded();
+    const state = await scanAllLibraries();
+    broadcastState(state);
+    return state;
+  });
+
+  ipcMain.handle('docs:updateMetadata', async (_e, id: unknown, meta: unknown, thumbnail: unknown, error: unknown) => {
+    const docId = assertString(id, 'document id', 100);
+    const m = (meta ?? {}) as Partial<ExtractedMetadata>;
+    const clean = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 500) : null);
+    const pages = typeof m.pages === 'number' && Number.isFinite(m.pages) && m.pages > 0 ? Math.round(m.pages) : null;
+    const thumb = typeof thumbnail === 'string' && thumbnail.startsWith('data:image/jpeg')
+      && thumbnail.length < 600_000 ? thumbnail : null;
+    const err = typeof error === 'string' && error ? error.slice(0, 300) : null;
+    db.updateMetadata(docId, {
+      title: clean(m.title), author: clean(m.author), subject: clean(m.subject),
+      pages, creationDate: clean(m.creationDate) && !Number.isNaN(Date.parse(clean(m.creationDate) as string)) ? clean(m.creationDate) : null,
+    }, thumb, err);
+  });
+
+  ipcMain.handle('docs:setProgress', async (_e, id: unknown, page: unknown, progress: unknown) => {
+    const docId = assertString(id, 'document id', 100);
+    const pg = typeof page === 'number' && Number.isFinite(page) ? page : 1;
+    const pr = typeof progress === 'number' && Number.isFinite(progress) ? progress : 0;
+    db.setProgress(docId, pg, pr);
+  });
+
+  ipcMain.handle('docs:touchOpened', async (_e, id: unknown) => {
+    const docId = assertString(id, 'document id', 100);
+    db.touchOpened(docId);
+    return db.getState().documents.find((d) => d.id === docId) ?? null;
+  });
+
+  ipcMain.handle('docs:setFavorite', async (_e, id: unknown, fav: unknown) => {
+    db.setFavorite(assertString(id, 'document id', 100), fav === true);
+  });
+
+  ipcMain.handle('docs:renameFile', async (_e, id: unknown, newFilenameRaw: unknown) => {
+    const { id: docId, path: oldPath } = docPathOrThrow(id);
+    const newFilename = assertString(newFilenameRaw, 'filename', 255)
+      .replace(/[<>:"/\\|?*]/g, '')
+      .trim();
+    if (!newFilename) throw new Error('Filename cannot be empty.');
+    const withExt = newFilename.toLowerCase().endsWith('.pdf') ? newFilename : `${newFilename}.pdf`;
+    const dest = join(dirname(oldPath), withExt);
+    if (resolve(dest).toLowerCase() !== resolve(oldPath).toLowerCase()) {
+      await rename(oldPath, dest);
+    }
+    db.updatePath(docId, dest);
+    scheduleScan(dirname(dest));
+    const state = db.getState();
+    broadcastState(state);
+    return state;
+  });
+
+  ipcMain.handle('docs:removeFromLibrary', async (_e, id: unknown) => {
+    const { id: docId } = docPathOrThrow(id);
+    db.removeFromLibrary(docId);
+    const state = db.getState();
+    broadcastState(state);
+    return state;
+  });
+
+  ipcMain.handle('docs:deleteFile', async (_e, id: unknown) => {
+    const { id: docId, path: filePath } = docPathOrThrow(id);
+    await shell.trashItem(filePath);
+    db.markMissing(docId);
+    scheduleScan(dirname(filePath));
+    const state = db.getState();
+    broadcastState(state);
+    return state;
+  });
+
+  ipcMain.handle('docs:reveal', async (_e, id: unknown) => {
+    const { path: filePath } = docPathOrThrow(id);
+    shell.showItemInFolder(filePath);
+  });
+
+  ipcMain.handle('docs:exportCopy', async (_e, id: unknown) => {
+    const { path: filePath } = docPathOrThrow(id);
+    const result = await dialog.showSaveDialog({
+      title: 'Export a copy',
+      defaultPath: basename(filePath),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    });
+    if (result.canceled || !result.filePath) return false;
+    await copyFile(filePath, result.filePath);
+    return true;
+  });
+
+  const cleanIconKey = (v: unknown): string =>
+    typeof v === 'string' && /^[A-Za-z0-9-]+$/.test(v) && v.length <= 48 ? v : 'folder';
+
+  ipcMain.handle('collections:create', async (_e, name: unknown, color: unknown, icon: unknown) => {
+    const n = assertString(name, 'name', 80);
+    if (!n) throw new Error('Collection name cannot be empty.');
+    const c = typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#b42318';
+    const created = db.createCollection(n, c, cleanIconKey(icon));
+    broadcastState();
+    return created;
+  });
+
+  ipcMain.handle('collections:rename', async (_e, id: unknown, name: unknown, color: unknown, icon: unknown) => {
+    const cid = typeof id === 'number' ? id : NaN;
+    if (!Number.isInteger(cid)) throw new Error('Invalid collection.');
+    const c = typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#b42318';
+    db.renameCollection(cid, assertString(name, 'name', 80), c, typeof icon === 'string' ? cleanIconKey(icon) : undefined);
+    broadcastState();
+  });
+
+  ipcMain.handle('collections:delete', async (_e, id: unknown) => {
+    const cid = typeof id === 'number' ? id : NaN;
+    if (!Number.isInteger(cid)) throw new Error('Invalid collection.');
+    db.deleteCollection(cid);
+    const state = db.getState();
+    broadcastState(state);
+    return state;
+  });
+
+  ipcMain.handle('collections:setMembership', async (_e, documentId: unknown, collectionId: unknown, assigned: unknown) => {
+    const docId = assertString(documentId, 'document id', 100);
+    const cid = typeof collectionId === 'number' ? collectionId : NaN;
+    if (!Number.isInteger(cid)) throw new Error('Invalid collection.');
+    db.setMembership(docId, cid, assigned === true);
+    broadcastState();
+  });
+
+  ipcMain.handle('bookmarks:list', async (_e, documentId: unknown) => db.listBookmarks(assertString(documentId, 'document id', 100)));
+  ipcMain.handle('bookmarks:add', async (_e, documentId: unknown, page: unknown, label: unknown) => {
+    const docId = assertString(documentId, 'document id', 100);
+    const pg = typeof page === 'number' && page > 0 ? Math.round(page) : 1;
+    const lbl = assertString(label, 'label', 200) || `Page ${pg}`;
+    return db.addBookmark(docId, pg, lbl);
+  });
+  ipcMain.handle('bookmarks:delete', async (_e, id: unknown) => {
+    if (typeof id === 'number') db.deleteBookmark(id);
+  });
+
+  ipcMain.handle('annotations:list', async (_e, documentId: unknown) => db.listAnnotations(assertString(documentId, 'document id', 100)));
+  ipcMain.handle('annotations:add', async (_e, input: unknown) => {
+    const a = (input ?? {}) as { documentId?: unknown; page?: unknown; type?: unknown; text?: unknown; color?: unknown; rects?: unknown; note?: unknown };
+    const docId = assertString(a.documentId, 'document id', 100);
+    const page = typeof a.page === 'number' && a.page > 0 ? Math.round(a.page) : 1;
+    const type = a.type === 'underline' || a.type === 'note' ? a.type : 'highlight';
+    const text = assertString(a.text ?? '', 'text', 5000);
+    const color = typeof a.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(a.color) ? a.color : '#facc15';
+    const rects = Array.isArray(a.rects)
+      ? a.rects.slice(0, 200).map((r) => {
+          const rr = r as { x?: unknown; y?: unknown; w?: unknown; h?: unknown };
+          const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(2, v)) : 0);
+          return { x: num(rr.x), y: num(rr.y), w: num(rr.w), h: num(rr.h) };
+        })
+      : [];
+    const note = assertString(a.note ?? '', 'note', 5000);
+    return db.addAnnotation({ documentId: docId, page, type, text, color, rects, note });
+  });
+  ipcMain.handle('annotations:updateNote', async (_e, id: unknown, note: unknown) => {
+    if (typeof id === 'number') db.updateAnnotationNote(id, assertString(note ?? '', 'note', 5000));
+  });
+  ipcMain.handle('annotations:delete', async (_e, id: unknown) => {
+    if (typeof id === 'number') db.deleteAnnotation(id);
+  });
+
+  ipcMain.handle('settings:update', async (_e, patch: unknown) => {
+    const p = (patch ?? {}) as Partial<AppSettings>;
+    const allowed: Partial<AppSettings> = {};
+    if (p.theme === 'light' || p.theme === 'dark' || p.theme === 'system') allowed.theme = p.theme;
+    if (p.accent === 'red' || p.accent === 'blue' || p.accent === 'green' || p.accent === 'violet') allowed.accent = p.accent;
+    if (p.defaultLayout === 'single' || p.defaultLayout === 'continuous' || p.defaultLayout === 'two-page') allowed.defaultLayout = p.defaultLayout;
+    if (p.defaultZoomMode === 'fit-width' || p.defaultZoomMode === 'fit-page' || p.defaultZoomMode === 'custom') allowed.defaultZoomMode = p.defaultZoomMode;
+    if (typeof p.defaultZoomScale === 'number' && Number.isFinite(p.defaultZoomScale)) {
+      allowed.defaultZoomScale = Math.max(0.25, Math.min(4, p.defaultZoomScale));
+    }
+    if (typeof p.showThumbnails === 'boolean') allowed.showThumbnails = p.showThumbnails;
+    const settings = db.updateSettings(allowed);
+    broadcastState();
+    return settings;
+  });
+}
+
+async function runSmokeTest(): Promise<boolean> {
+  const folder = process.env.PDFLIB_SMOKE_FOLDER;
+  const out = process.env.PDFLIB_SMOKE_OUT;
+  if (!folder || !out) return false;
+  db.addLibrary(folder);
+  await scanLibrary(db, folder);
+  await mkdir(dirname(out), { recursive: true });
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(out, JSON.stringify(db.getState().documents.map((d) => ({
+    path: d.path, filename: d.filename, pages: d.pages, title: d.title,
+  })), null, 2));
+  return true;
+}
+
+async function createWindow(): Promise<void> {
+  mainWindow = new BrowserWindow({
+    width: 1480,
+    height: 920,
+    minWidth: 980,
+    minHeight: 640,
+    show: false,
+    autoHideMenuBar: true,
+    backgroundColor: '#f4f2ec',
+    title: 'PDF Library',
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => mainWindow?.show());
+
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  if (devUrl) {
+    await mainWindow.loadURL(devUrl);
+  } else {
+    await mainWindow.loadURL('app://-/index.html');
+  }
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+
+  void app.whenReady().then(async () => {
+    db = new PdfDatabase(join(app.getPath('userData'), 'pdf-library.sqlite'));
+    registerProtocols();
+    registerIpc();
+
+    if (await runSmokeTest()) {
+      app.quit();
+      return;
+    }
+
+    for (const lib of db.listLibraries()) startWatching(lib.path);
+    // Refresh the index in the background on every launch (incremental).
+    void scanAllLibraries().then((s) => broadcastState(s)).catch(() => undefined);
+    await createWindow();
+  }).catch((err) => {
+    console.error('Failed to start PDF Library:', err);
+    app.quit();
+  });
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+
+  app.on('quit', () => {
+    for (const w of watchers.values()) w.close();
+    for (const t of scanTimers.values()) clearTimeout(t);
+    db?.close();
+  });
+}
