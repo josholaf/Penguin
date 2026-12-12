@@ -56,7 +56,7 @@ jobs:
             release/latest.yml
             release/*.blockmap
           body: |
-            ## Penguin ${{ github.ref_name }} — first public release
+            ## Penguin ${{ github.ref_name }}
 
             **Your PDFs. Your folder. Your reader.**
 
@@ -70,21 +70,32 @@ jobs:
             - Folder-based library with automatic watching: added,
               renamed, replaced, and deleted PDFs are picked up without
               a manual rescan.
-            - Professional reader: single-page, continuous-scroll, and
-              two-page layouts, virtualized rendering, table of contents,
-              and in-document text search.
+            - Professional reader: Mozilla's official PDF.js viewer
+              (thumbnail/outline sidebar, find bar, zoom menu) embedded
+              same-origin and bridged to Penguin.
             - Reading progress, highlights, notes, bookmarks, and
               collections — all stored locally in SQLite.
             - Listen along with text-to-speech narration: downloadable
               offline Piper voices, or your system's built-in voice.
             - Light, dark, and system themes with four accent colours.
 
+            ### What's new in v1.1.0
+
+            - The reader is now Mozilla's official PDF.js viewer,
+              embedded same-origin and bridged to Penguin: reading
+              progress, highlights, notes, and text-to-speech narration
+              all work inside the familiar Firefox-style interface.
+            - Word-trimmed, column-aware text selection, so highlights
+              and copies contain whole words from a single column.
+            - PDFs are served same-origin with range streaming,
+              restricted to your registered library folders.
+
             ### Downloads
 
-            - `Penguin-${{ github.ref_name }}-x64-setup.exe` — NSIS
-              installer (per-user or custom install path)
-            - `Penguin-${{ github.ref_name }}-x64-portable.exe` —
-              portable executable, no installation required
+            - `Penguin-1.1.0-x64-setup.exe` — NSIS installer
+              (per-user or custom install path)
+            - `Penguin-1.1.0-x64-portable.exe` — portable executable,
+              no installation required
 
             Both builds are 64-bit Windows 10/11. Everything runs
             locally; the only network use is downloading optional
