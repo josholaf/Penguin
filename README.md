@@ -23,6 +23,20 @@ PDFs are picked up automatically. Reading progress, bookmarks, highlights,
 notes, collections, and settings live locally in SQLite, on your machine,
 under your control.
 
+## Screenshots
+
+![Penguin library](docs/screenshots/library.png)
+
+*The library — covers, collections, and reading progress at a glance.*
+
+![Penguin reader](docs/screenshots/reader.png)
+
+*The reader — Mozilla's official PDF.js viewer, bridged to Penguin for progress, annotations, and narration.*
+
+![Penguin settings](docs/screenshots/settings-library.png)
+
+*Settings — manage library folders; removing one only unregisters it, your files are never touched.*
+
 ## Why Penguin
 
 - **Truly local-first** — everything runs on your disk. The only network
