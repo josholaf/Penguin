@@ -77,6 +77,15 @@ export class PdfDatabase {
         note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_annotations_doc ON annotations(document_id, page);
+      CREATE TABLE IF NOT EXISTS native_annotations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        page_index INTEGER NOT NULL DEFAULT -1,
+        editor_type INTEGER NOT NULL DEFAULT 0,
+        data TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS idx_native_annotations_doc ON native_annotations(document_id, page_index);
     `);
     // Migration for databases created before collection icons existed.
     const collectionCols = this.db.prepare("PRAGMA table_info(collections)").all() as { name: string }[];
@@ -262,6 +271,30 @@ export class PdfDatabase {
     this.db.prepare('UPDATE annotations SET note=? WHERE id=?').run(note, id);
   }
   deleteAnnotation(id: number): void { this.db.prepare('DELETE FROM annotations WHERE id=?').run(id); }
+
+  // ---- native (Mozilla editor) annotations: serialized editor snapshots ----
+  getNativeAnnotations(documentId: string): string[] {
+    return (this.db.prepare('SELECT data FROM native_annotations WHERE document_id=? ORDER BY sort_order ASC, id ASC').all(documentId) as { data: string }[])
+      .map((r) => r.data);
+  }
+  saveNativeAnnotations(documentId: string, editors: string[]): void {
+    const tx = this.db.transaction((rows: string[]) => {
+      this.db.prepare('DELETE FROM native_annotations WHERE document_id=?').run(documentId);
+      const insert = this.db.prepare('INSERT INTO native_annotations (document_id, page_index, editor_type, data, sort_order) VALUES (?, ?, ?, ?, ?)');
+      rows.forEach((data, i) => {
+        let pageIndex = -1;
+        let editorType = 0;
+        try {
+          const parsed = JSON.parse(data) as { pageIndex?: unknown; annotationType?: unknown; annotationEditorType?: unknown };
+          if (typeof parsed.pageIndex === 'number') pageIndex = parsed.pageIndex;
+          const t = parsed.annotationType ?? parsed.annotationEditorType;
+          if (typeof t === 'number') editorType = t;
+        } catch { /* keep defaults */ }
+        insert.run(documentId, pageIndex, editorType, data, i);
+      });
+    });
+    tx(editors);
+  }
 
   // ---- settings ----
   getSettings(): AppSettings {

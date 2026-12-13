@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle, Archive, ArrowRightLeft, Baby, BookOpen, Bookmark, Brain, Briefcase,
-  CalendarPlus, CheckCircle2, Clock, Download, ExternalLink, EyeOff, FileText, FlaskConical,
-  Folder, FolderOpen, Globe, GraduationCap, Heart, HeartPulse, Home, Languages, LayoutGrid,
+  CalendarPlus, Check, CheckCircle2, ChevronsUpDown, Clock, Download, ExternalLink, EyeOff, FileText, FlaskConical,
+  Folder, FolderOpen, Globe, GraduationCap, Headphones, Heart, HeartPulse, Home, Languages, LayoutGrid,
   Library as LibraryIcon, List, MoreVertical, NotebookPen, Palette, Pencil, Pill, Plus,
   RefreshCw, Search, Settings as SettingsIcon, Sparkles, Star, Stethoscope, Target, Trash2, X,
   icons as lucideIcons,
@@ -12,6 +12,7 @@ import { useLibraryStore, type NavView, type SortKey, type StatusFilter } from '
 import { displayTitle, formatFileSize, formatRelativeTime } from '../lib/pdf';
 import { MenuSelect } from './MenuSelect';
 import { PenguinIcon } from './PenguinIcon';
+import pkgJson from '../../package.json';
 
 const COLLECTION_COLORS = ['#b42318', '#175cd3', '#067647', '#93370d', '#6941c6', '#363f72', '#b54708', '#027a48'];
 
@@ -201,9 +202,26 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose: () 
   );
 }
 
-function NavItem({ icon, label, count, active, onClick }: {
-  icon: ReactNode; label: string; count?: number; active: boolean; onClick: () => void;
+function NavItem({ icon, label, count, active, onClick, collapsed }: {
+  icon: ReactNode; label: string; count?: number; active: boolean; onClick: () => void; collapsed?: boolean;
 }) {
+  if (collapsed) {
+    return (
+      <button
+        onClick={onClick}
+        title={label}
+        aria-label={label}
+        aria-current={active ? 'page' : undefined}
+        className={`flex w-full items-center justify-center rounded-xl p-2.5 transition-colors ${
+          active
+            ? 'bg-accent text-white shadow-sm'
+            : 'text-neutral-600 hover:bg-black/[0.05] dark:text-neutral-300 dark:hover:bg-white/[0.07]'
+        }`}
+      >
+        <span className="shrink-0">{icon}</span>
+      </button>
+    );
+  }
   return (
     <button
       onClick={onClick}
@@ -644,6 +662,33 @@ function Dialogs({ dialog, setDialog }: { dialog: DialogState; setDialog: (d: Di
 
 // ---------------------------------------------------------------- settings
 
+function SettingRow({ title, desc, children }: { title: string; desc?: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-4 px-4 py-3.5">
+      <div className="min-w-0 flex-1">
+        <div className="text-sm text-neutral-800 dark:text-neutral-100">{title}</div>
+        {desc && <div className="mt-0.5 text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">{desc}</div>}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
+    </div>
+  );
+}
+
+function ToggleSwitch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors ${checked ? 'bg-accent' : 'bg-black/25 dark:bg-white/20'}`}
+    >
+      <span className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-5' : 'translate-x-0'}`} />
+    </button>
+  );
+}
+
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const settings = useLibraryStore((s) => s.settings);
   const libraries = useLibraryStore((s) => s.libraries);
@@ -659,6 +704,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const [ttsProgress, setTtsProgress] = useState<{ voiceId: string; received: number; total: number } | null>(null);
   const [ttsBusyId, setTtsBusyId] = useState<string | null>(null);
   const [ttsError, setTtsError] = useState<string | null>(null);
+  const [section, setSection] = useState<'general' | 'appearance' | 'narration' | 'library'>('general');
+  const [query, setQuery] = useState('');
 
   useEffect(() => {
     if (!window.api) return;
@@ -667,67 +714,86 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
     return off;
   }, []);
 
-  const selectCls = 'w-full rounded-lg border border-black/15 bg-transparent px-2.5 py-2 text-sm outline-none focus:border-accent dark:border-white/15 [&>option]:dark:bg-[#1d1f24]';
-  return (
-    <Modal title="Settings" onClose={onClose} wide>
-      <div className="space-y-5">
-        <section>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Appearance &amp; reading</h3>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="block">
-              <span className="mb-1 block text-xs text-neutral-500">Theme</span>
-              <MenuSelect
-                value={settings.theme}
-                onChange={(v) => void updateSettings({ theme: v as AppSettingsTheme })}
-                ariaLabel="Theme"
-                wrapperClassName="relative w-full"
-                triggerClassName={selectCls}
-                options={[
-                  { value: 'system', label: 'System' },
-                  { value: 'light', label: 'Light' },
-                  { value: 'dark', label: 'Dark' },
-                ]}
-              />
-            </div>
-            <div className="block">
-              <span className="mb-1 block text-xs text-neutral-500">Page layout</span>
-              <MenuSelect
-                value={settings.defaultLayout}
-                onChange={(v) => void updateSettings({ defaultLayout: v as 'single' | 'continuous' | 'two-page' })}
-                ariaLabel="Page layout"
-                wrapperClassName="relative w-full"
-                triggerClassName={selectCls}
-                options={[
-                  { value: 'continuous', label: 'Continuous scrolling' },
-                  { value: 'single', label: 'Single page' },
-                  { value: 'two-page', label: 'Two pages' },
-                ]}
-              />
-              <p className="mt-1 text-[11px] text-neutral-400">Applies immediately, including to the open book. Keys 1 / 2 / 3 also switch while reading.</p>
-            </div>
-            <div className="block">
-              <span className="mb-1 block text-xs text-neutral-500">Default zoom</span>
-              <MenuSelect
-                value={settings.defaultZoomMode}
-                onChange={(v) => void updateSettings({ defaultZoomMode: v as 'fit-width' | 'fit-page' | 'custom' })}
-                ariaLabel="Default zoom"
-                wrapperClassName="relative w-full"
-                triggerClassName={selectCls}
-                options={[
-                  { value: 'fit-width', label: 'Fit width' },
-                  { value: 'fit-page', label: 'Fit page' },
-                  { value: 'custom', label: '100%' },
-                ]}
-              />
-            </div>
-            <label className="flex items-center gap-2 pt-5 text-sm">
-              <input type="checkbox" checked={settings.showThumbnails} onChange={(e) => void updateSettings({ showThumbnails: e.target.checked })} className="h-4 w-4 accent-accent" />
-              Show document covers
-            </label>
-          </div>
-          <div className="mt-4">
-            <span className="mb-1.5 block text-xs text-neutral-500">Accent colour</span>
-            <div className="flex items-center gap-2" role="radiogroup" aria-label="Accent colour">
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const q = query.trim().toLowerCase();
+  const show = (...words: string[]) => !q || words.join(' ').toLowerCase().includes(q);
+
+  const navItems: { id: typeof section; label: string; icon: React.ReactNode; keywords: string }[] = [
+    { id: 'general', label: 'General', icon: <SettingsIcon className="h-4 w-4" />, keywords: 'general covers thumbnails documents storage finished library stats' },
+    { id: 'appearance', label: 'Appearance', icon: <Palette className="h-4 w-4" />, keywords: 'appearance theme dark light system accent colour color layout single continuous two page zoom fit' },
+    { id: 'narration', label: 'Narration', icon: <Headphones className="h-4 w-4" />, keywords: 'narration voice piper engine tts download pack lessac amy alan system' },
+    { id: 'library', label: 'Library', icon: <FolderOpen className="h-4 w-4" />, keywords: 'library folders folder rescan restore watch directory excluded' },
+  ];
+  const visibleNav = navItems.filter((n) => show(n.keywords));
+  const searching = q.length > 0;
+  const showSection = (id: typeof section, keywords: string) =>
+    searching ? show(keywords) : section === id;
+
+  const ctrlCls = 'w-[180px] rounded-lg border border-black/15 px-2.5 py-2 text-sm dark:border-white/15 dark:bg-white/[0.04]';
+  const cardCls = 'divide-y divide-black/[0.06] rounded-2xl border border-black/[0.07] bg-black/[0.03] dark:divide-white/[0.07] dark:border-white/[0.08] dark:bg-white/[0.04]';
+  const sectionTitleCls = 'mb-3 text-[15px] font-semibold text-neutral-800 dark:text-neutral-100';
+
+  const generalSection = (
+    <section>
+      <h3 className={sectionTitleCls}>General</h3>
+      <div className={cardCls}>
+        {show('covers thumbnails previews') && (
+          <SettingRow title="Show document covers" desc="Show generated first-page covers in the library.">
+            <ToggleSwitch checked={settings.showThumbnails} onChange={(v) => void updateSettings({ showThumbnails: v })} label="Show document covers" />
+          </SettingRow>
+        )}
+      </div>
+      <h3 className={`${sectionTitleCls} mt-6`}>Library</h3>
+      <div className={cardCls}>
+        {show('documents count files') && (
+          <SettingRow title="Documents" desc="PDFs indexed across your library folders.">
+            <span className="text-sm font-medium tabular-nums">{stats.documentCount}</span>
+          </SettingRow>
+        )}
+        {show('storage size disk space') && (
+          <SettingRow title="Size on disk" desc="Total size of indexed PDFs.">
+            <span className="text-sm font-medium tabular-nums">{formatFileSize(stats.totalSize)}</span>
+          </SettingRow>
+        )}
+        {show('finished completed reading') && (
+          <SettingRow title="Finished" desc="Books read to the end.">
+            <span className="text-sm font-medium tabular-nums">{stats.completedCount}</span>
+          </SettingRow>
+        )}
+      </div>
+    </section>
+  );
+
+  const appearanceSection = (
+    <section>
+      <h3 className={sectionTitleCls}>Appearance</h3>
+      <div className={cardCls}>
+        {show('theme dark light system mode') && (
+          <SettingRow title="Theme" desc="Light, dark, or follow your system.">
+            <MenuSelect
+              value={settings.theme}
+              onChange={(v) => void updateSettings({ theme: v as AppSettingsTheme })}
+              ariaLabel="Theme"
+              triggerClassName={ctrlCls}
+              options={[
+                { value: 'system', label: 'System' },
+                { value: 'light', label: 'Light' },
+                { value: 'dark', label: 'Dark' },
+              ]}
+            />
+          </SettingRow>
+        )}
+        {show('accent colour color') && (
+          <SettingRow title="Accent colour" desc="Used for buttons, active states, links, and reader highlights.">
+            <span className="text-xs capitalize text-neutral-500">
+              {ACCENT_OPTIONS.find((o) => o.id === settings.accent)?.label ?? 'Red'}
+            </span>
+            <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Accent colour">
               {ACCENT_OPTIONS.map((o) => (
                 <button
                   key={o.id}
@@ -737,142 +803,363 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                   aria-label={`${o.label} accent`}
                   title={`${o.label} accent`}
                   onClick={() => void updateSettings({ accent: o.id })}
-                  className={`h-8 w-8 rounded-full transition-transform hover:scale-110 ${settings.accent === o.id ? 'ring-2 ring-offset-2 ring-neutral-700 dark:ring-white' : 'ring-1 ring-black/15 dark:ring-white/20'}`}
+                  className={`h-5 w-5 rounded-full transition-transform hover:scale-110 ${settings.accent === o.id ? 'ring-2 ring-offset-1 ring-neutral-700 dark:ring-white' : 'ring-1 ring-black/15 dark:ring-white/20'}`}
                   style={{ backgroundColor: o.hex }}
                 />
               ))}
-              <span className="ml-1 text-sm capitalize text-neutral-600 dark:text-neutral-300">
-                {ACCENT_OPTIONS.find((o) => o.id === settings.accent)?.label ?? 'Red'}
-              </span>
             </div>
-            <p className="mt-1.5 text-xs text-neutral-400">Used for buttons, active states, links, and reader highlights across the app.</p>
-          </div>
-        </section>
+          </SettingRow>
+        )}
+        {show('layout single continuous two page scrolling spread') && (
+          <SettingRow title="Page layout" desc="Single page, continuous scrolling, or two pages. Applies immediately to the open book; keys 1/2/3 also switch while reading.">
+            <MenuSelect
+              value={settings.defaultLayout}
+              onChange={(v) => void updateSettings({ defaultLayout: v as 'single' | 'continuous' | 'two-page' })}
+              ariaLabel="Page layout"
+              triggerClassName={ctrlCls}
+              options={[
+                { value: 'continuous', label: 'Continuous scrolling' },
+                { value: 'single', label: 'Single page' },
+                { value: 'two-page', label: 'Two pages' },
+              ]}
+            />
+          </SettingRow>
+        )}
+        {show('zoom fit width page percent scale') && (
+          <SettingRow title="Default zoom" desc="Initial zoom when opening a book.">
+            <MenuSelect
+              value={settings.defaultZoomMode}
+              onChange={(v) => void updateSettings({ defaultZoomMode: v as 'fit-width' | 'fit-page' | 'custom' })}
+              ariaLabel="Default zoom"
+              triggerClassName={ctrlCls}
+              options={[
+                { value: 'fit-width', label: 'Fit width' },
+                { value: 'fit-page', label: 'Fit page' },
+                { value: 'custom', label: '100%' },
+              ]}
+            />
+          </SettingRow>
+        )}
+      </div>
+    </section>
+  );
 
-        <section>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Narration voice</h3>
-          <p className="mb-2 text-xs leading-relaxed text-neutral-400">
-            Chapters can be read aloud with the headphones button in the reader. Piper voices are
-            generated fully offline on your computer; packs download once and are stored locally.
-          </p>
-          <MenuSelect
-            value={settings.ttsEngine}
-            onChange={(v) => void updateSettings({ ttsEngine: v as 'piper' | 'system' })}
-            ariaLabel="Narration engine"
-            wrapperClassName="relative w-full"
-            triggerClassName={selectCls}
-            options={[
-              { value: 'piper', label: 'Piper — offline neural voice' },
-              { value: 'system', label: 'System voice — built into your computer' },
-            ]}
-          />
-          {settings.ttsEngine === 'piper' && (
-            <div className="mt-2 space-y-1.5">
-              {ttsVoices.map((v) => {
-                const active = settings.ttsPiperVoice === v.id;
-                const progress = ttsProgress?.voiceId === v.id && ttsProgress.total > 0
-                  ? Math.round((ttsProgress.received / ttsProgress.total) * 100) : 0;
-                return (
-                  <div key={v.id} className="rounded-lg bg-black/[0.04] px-2.5 py-2 dark:bg-white/[0.06]">
-                    <div className="flex items-center gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium">{v.name}</div>
-                        <div className="text-[11px] text-neutral-400">{v.language} · {v.quality} · {v.sizeLabel}{v.bundled ? ' · bundled' : ''}</div>
-                      </div>
-                      {v.installed ? (
-                        <>
-                          {active ? (
-                            <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-white">In use</span>
-                          ) : (
-                            <button onClick={() => void updateSettings({ ttsPiperVoice: v.id })} className="shrink-0 rounded-lg border border-black/15 px-2.5 py-1 text-xs font-medium hover:bg-black/5 dark:border-white/15 dark:hover:bg-white/10">Use</button>
-                          )}
-                          {!v.bundled && (
-                            <button
-                              onClick={() => {
-                                setTtsBusyId(v.id); setTtsError(null);
-                                void window.api?.deleteTtsVoice(v.id)
-                                  .then((list) => {
-                                    setTtsVoices(list);
-                                    if (settings.ttsPiperVoice === v.id) void updateSettings({ ttsPiperVoice: 'en_US-lessac-medium' });
-                                  })
-                                  .catch((e) => setTtsError(e instanceof Error ? e.message : 'Could not delete that voice.'))
-                                  .finally(() => setTtsBusyId(null));
-                              }}
-                              disabled={ttsBusyId !== null}
-                              className="shrink-0 rounded-lg px-2 py-1 text-xs text-red-600 hover:bg-red-50 disabled:opacity-40 dark:hover:bg-red-900/20"
-                            >Delete</button>
-                          )}
-                        </>
+  const narrationSection = (
+    <section>
+      <h3 className={sectionTitleCls}>Narration voice</h3>
+      <div className={cardCls}>
+        {show('engine piper system offline tts read aloud') && (
+          <SettingRow title="Narration engine" desc="Piper voices are generated fully offline; the system voice uses your computer’s built-in voices.">
+            <MenuSelect
+              value={settings.ttsEngine}
+              onChange={(v) => void updateSettings({ ttsEngine: v as 'piper' | 'system' })}
+              ariaLabel="Narration engine"
+              triggerClassName={ctrlCls}
+              options={[
+                { value: 'piper', label: 'Piper — offline neural' },
+                { value: 'system', label: 'System voice' },
+              ]}
+            />
+          </SettingRow>
+        )}
+        {settings.ttsEngine === 'piper' && ttsVoices.map((v) => {
+          if (!show('voice pack download', v.name, v.language, v.id)) return null;
+          const active = settings.ttsPiperVoice === v.id;
+          const progress = ttsProgress?.voiceId === v.id && ttsProgress.total > 0
+            ? Math.round((ttsProgress.received / ttsProgress.total) * 100) : 0;
+          return (
+            <div key={v.id} className="flex items-center gap-4 px-4 py-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm text-neutral-800 dark:text-neutral-100">{v.name}</div>
+                <div className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{v.language} · {v.quality} · {v.sizeLabel}{v.bundled ? ' · bundled' : ''}</div>
+              </div>
+              <div className="flex w-[150px] shrink-0 flex-col items-end gap-1.5">
+                <div className="flex items-center gap-1.5">
+                  {v.installed ? (
+                    <>
+                      {active ? (
+                        <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-white">In use</span>
                       ) : (
+                        <button onClick={() => void updateSettings({ ttsPiperVoice: v.id })} className="rounded-lg border border-black/15 px-2.5 py-1 text-xs font-medium hover:bg-black/5 dark:border-white/15 dark:hover:bg-white/10">Use</button>
+                      )}
+                      {!v.bundled && (
                         <button
                           onClick={() => {
-                            setTtsBusyId(v.id); setTtsError(null); setTtsProgress({ voiceId: v.id, received: 0, total: 0 });
-                            void window.api?.downloadTtsVoice(v.id)
-                              .then((list) => { setTtsVoices(list); void updateSettings({ ttsPiperVoice: v.id }); })
-                              .catch((e) => setTtsError(e instanceof Error ? e.message : 'Voice download failed.'))
-                              .finally(() => { setTtsBusyId(null); setTtsProgress(null); });
+                            setTtsBusyId(v.id); setTtsError(null);
+                            void window.api?.deleteTtsVoice(v.id)
+                              .then((list) => {
+                                setTtsVoices(list);
+                                if (settings.ttsPiperVoice === v.id) void updateSettings({ ttsPiperVoice: 'en_US-lessac-medium' });
+                              })
+                              .catch((e) => setTtsError(e instanceof Error ? e.message : 'Could not delete that voice.'))
+                              .finally(() => setTtsBusyId(null));
                           }}
                           disabled={ttsBusyId !== null}
-                          className="shrink-0 rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-40"
-                        >{ttsBusyId === v.id ? 'Downloading…' : 'Download'}</button>
+                          className="rounded-lg px-2 py-1 text-xs text-red-600 hover:bg-red-50 disabled:opacity-40 dark:hover:bg-red-900/20"
+                        >Delete</button>
                       )}
-                    </div>
-                    {ttsBusyId === v.id && (
-                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/10">
-                        <div className="h-full bg-accent transition-all" style={{ width: `${progress}%` }} />
-                      </div>
-                    )}
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setTtsBusyId(v.id); setTtsError(null); setTtsProgress({ voiceId: v.id, received: 0, total: 0 });
+                        void window.api?.downloadTtsVoice(v.id)
+                          .then((list) => { setTtsVoices(list); void updateSettings({ ttsPiperVoice: v.id }); })
+                          .catch((e) => setTtsError(e instanceof Error ? e.message : 'Voice download failed.'))
+                          .finally(() => { setTtsBusyId(null); setTtsProgress(null); });
+                      }}
+                      disabled={ttsBusyId !== null}
+                      className="rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+                    >{ttsBusyId === v.id ? 'Downloading…' : 'Download'}</button>
+                  )}
+                </div>
+                {ttsBusyId === v.id && (
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/10">
+                    <div className="h-full bg-accent transition-all" style={{ width: `${progress}%` }} />
                   </div>
-                );
-              })}
-              {ttsVoices.length === 0 && <p className="text-[13px] text-neutral-400">Loading voices…</p>}
-              {ttsError && <p className="text-xs text-red-600">{ttsError}</p>}
+                )}
+              </div>
             </div>
-          )}
-        </section>
+          );
+        })}
+        {settings.ttsEngine === 'piper' && ttsVoices.length === 0 && show('voice') && (
+          <SettingRow title="Voice packs" desc="Loading voices…">
+            <span />
+          </SettingRow>
+        )}
+      </div>
+      {ttsError && <p className="mt-2 text-xs text-red-600">{ttsError}</p>}
+      <p className="mt-2 text-xs leading-relaxed text-neutral-400">
+        Voice packs download once and are stored locally. Use the headphones button in the reader to listen to a chapter.
+      </p>
+    </section>
+  );
 
-        <section>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Library folders</h3>
-          <div className="space-y-1.5">
-            {libraries.map((lib) => (
-              <div key={lib} className="flex items-center gap-2 rounded-lg bg-black/[0.04] px-2.5 py-1.5 dark:bg-white/[0.06]">
-                <FolderOpen className="h-4 w-4 shrink-0 text-neutral-500" />
-                <span className="min-w-0 flex-1 truncate text-[13px]" title={lib}>{lib}</span>
-                <button onClick={() => void removeLibrary(lib)} className="rounded p-1 text-neutral-500 hover:bg-red-100 hover:text-red-700 dark:hover:bg-red-900/40" aria-label="Remove library folder">
+  const librarySection = (
+    <section>
+      <h3 className={sectionTitleCls}>Library folders</h3>
+      <div className={cardCls}>
+        {libraries.map((lib) => (
+          <div key={lib} className="flex items-center gap-2.5 px-4 py-3">
+            <FolderOpen className="h-4 w-4 shrink-0 text-neutral-500" />
+            <span className="min-w-0 flex-1 truncate text-[13px]" title={lib}>{lib}</span>
+            <button onClick={() => void removeLibrary(lib)} className="rounded-md p-1 text-neutral-500 hover:bg-red-100 hover:text-red-700 dark:hover:bg-red-900/40" aria-label="Remove library folder">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+        {libraries.length === 0 && (
+          <div className="px-4 py-3 text-[13px] text-neutral-400">No library folder selected.</div>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3">
+          {excludedCount > 0 && (
+            <button onClick={() => void restoreExcluded()} className="flex items-center gap-1.5 rounded-lg border border-black/15 px-3 py-1.5 text-sm hover:bg-black/5 dark:border-white/15 dark:hover:bg-white/10">
+              <Archive className="h-4 w-4" /> Restore {excludedCount} removed document{excludedCount === 1 ? '' : 's'}
+            </button>
+          )}
+          <button onClick={() => void rescan()} disabled={loading} className="flex items-center gap-1.5 rounded-lg border border-black/15 px-3 py-1.5 text-sm hover:bg-black/5 disabled:opacity-40 dark:border-white/15 dark:hover:bg-white/10">
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Rescan folders
+          </button>
+          <button onClick={() => void selectFolder()} className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover">
+            <Plus className="h-4 w-4" /> Add folder
+          </button>
+        </div>
+      </div>
+      <p className="mt-2 text-xs leading-relaxed text-neutral-400">
+        Removing a folder only unregisters it from Penguin — your files are never touched. Folders are watched
+        automatically: added, renamed, replaced, and deleted PDFs are picked up without a manual rescan.
+      </p>
+    </section>
+  );
+
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]" onMouseDown={onClose}>
+      <div
+        className="animate-pop-in flex h-[min(640px,92vh)] w-[min(920px,95vw)] overflow-hidden rounded-2xl border border-black/10 bg-white shadow-2xl dark:border-white/10 dark:bg-[#1e1f24] dark:text-neutral-200"
+        onMouseDown={(e) => e.stopPropagation()}
+        role="dialog" aria-label="Settings"
+      >
+        {/* Left nav (Obsidian-style) */}
+        <aside className="flex w-[248px] shrink-0 flex-col border-r border-black/[0.07] bg-black/[0.03] dark:border-white/[0.07] dark:bg-black/25">
+          <div className="p-3 pb-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search settings…"
+                aria-label="Search settings"
+                className="w-full rounded-lg bg-black/[0.05] py-2 pl-9 pr-8 text-sm outline-none placeholder:text-neutral-400 focus:ring-1 focus:ring-accent dark:bg-white/[0.07]"
+              />
+              {query && (
+                <button onClick={() => setQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-neutral-400 hover:text-neutral-700 dark:hover:text-white" aria-label="Clear search">
                   <X className="h-3.5 w-3.5" />
                 </button>
-              </div>
-            ))}
-            {libraries.length === 0 && <p className="text-sm text-neutral-400">No library folder selected.</p>}
+              )}
+            </div>
           </div>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button onClick={() => void selectFolder()} className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover">
-              <Plus className="h-4 w-4" /> Add folder
-            </button>
-            <button onClick={() => void rescan()} disabled={loading} className="flex items-center gap-1.5 rounded-lg border border-black/15 px-3 py-1.5 text-sm hover:bg-black/5 disabled:opacity-40 dark:border-white/15 dark:hover:bg-white/10">
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Rescan folders
-            </button>
-            {excludedCount > 0 && (
-              <button onClick={() => void restoreExcluded()} className="flex items-center gap-1.5 rounded-lg border border-black/15 px-3 py-1.5 text-sm hover:bg-black/5 dark:border-white/15 dark:hover:bg-white/10">
-                <Archive className="h-4 w-4" /> Restore {excludedCount} removed document{excludedCount === 1 ? '' : 's'}
+          <nav className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
+            <div className="px-2 pb-1 pt-2 text-[11px] font-semibold text-neutral-400">Options</div>
+            {visibleNav.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setSection(item.id)}
+                aria-current={section === item.id && !searching ? 'page' : undefined}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] transition-colors ${
+                  section === item.id && !searching
+                    ? 'bg-black/[0.07] font-medium text-neutral-900 dark:bg-white/[0.09] dark:text-white'
+                    : 'text-neutral-600 hover:bg-black/[0.04] dark:text-neutral-300 dark:hover:bg-white/[0.05]'
+                }`}
+              >
+                <span className="shrink-0">{item.icon}</span>
+                <span className="flex-1 truncate">{item.label}</span>
               </button>
+            ))}
+            {visibleNav.length === 0 && (
+              <p className="px-2.5 py-2 text-xs text-neutral-400">No settings match “{query}”.</p>
+            )}
+          </nav>
+        </aside>
+
+        {/* Right content pane */}
+        <main className="relative min-w-0 flex-1 overflow-y-auto p-6">
+          <button onClick={onClose} className="absolute right-3 top-3 rounded-md p-1.5 text-neutral-400 hover:bg-black/5 hover:text-neutral-700 dark:hover:bg-white/10 dark:hover:text-white" aria-label="Close settings">
+            <X className="h-4 w-4" />
+          </button>
+          <div className="space-y-8 pr-4">
+            {showSection('general', 'general covers thumbnails documents storage finished library stats') && generalSection}
+            {showSection('appearance', 'appearance theme accent colour color layout single continuous two page zoom fit') && appearanceSection}
+            {showSection('narration', 'narration voice piper engine tts download pack lessac amy alan system') && narrationSection}
+            {showSection('library', 'library folders folder rescan restore watch directory excluded') && librarySection}
+            {searching && visibleNav.length === 0 && (
+              <p className="text-sm text-neutral-400">No settings match “{query}”.</p>
             )}
           </div>
-          <p className="mt-2 text-xs leading-relaxed text-neutral-400">Removing a folder only unregisters it from Penguin — your files are never touched. Folders are watched automatically: added, renamed, replaced, and deleted PDFs are picked up without a manual rescan.</p>
-        </section>
-
-        <section>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-400">Library</h3>
-          <dl className="grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-lg bg-black/[0.04] py-2 dark:bg-white/[0.06]"><dt className="text-[11px] text-neutral-400">Documents</dt><dd className="text-sm font-semibold">{stats.documentCount}</dd></div>
-            <div className="rounded-lg bg-black/[0.04] py-2 dark:bg-white/[0.06]"><dt className="text-[11px] text-neutral-400">On disk</dt><dd className="text-sm font-semibold">{formatFileSize(stats.totalSize)}</dd></div>
-            <div className="rounded-lg bg-black/[0.04] py-2 dark:bg-white/[0.06]"><dt className="text-[11px] text-neutral-400">Finished</dt><dd className="text-sm font-semibold">{stats.completedCount}</dd></div>
-          </dl>
-        </section>
+        </main>
       </div>
-    </Modal>
+    </div>
   );
 }
+
+function libraryDisplayName(p: string): string {
+  return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+}
+
+/** Obsidian-style vault manager, adapted to Penguin libraries (folders of PDFs). */
+function ManageLibrariesModal({ onClose }: { onClose: () => void }) {
+  const libraries = useLibraryStore((s) => s.libraries);
+  const selectFolder = useLibraryStore((s) => s.selectFolder);
+  const removeLibrary = useLibraryStore((s) => s.removeLibrary);
+  const [kebabFor, setKebabFor] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const openPicker = () => {
+    onClose();
+    void selectFolder();
+  };
+  const menuItemCls = 'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] text-neutral-700 hover:bg-black/[0.05] dark:text-neutral-200 dark:hover:bg-white/[0.08]';
+
+  return (
+    <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]" onMouseDown={onClose}>
+      <div
+        className="animate-pop-in flex h-[min(560px,92vh)] w-[min(880px,95vw)] overflow-hidden rounded-2xl border border-black/10 bg-white shadow-2xl dark:border-white/10 dark:bg-[#1e1f24] dark:text-neutral-200"
+        onMouseDown={(e) => e.stopPropagation()}
+        role="dialog" aria-label="Manage libraries"
+      >
+        {/* Existing libraries */}
+        <aside className="w-[280px] shrink-0 overflow-y-auto border-r border-black/[0.07] bg-black/[0.03] p-2.5 dark:border-white/[0.07] dark:bg-black/25">
+          {libraries.map((lib) => (
+            <div key={lib} className="relative rounded-xl px-2.5 py-2.5 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{libraryDisplayName(lib)}</div>
+                  <div className="truncate text-xs text-neutral-400" title={lib}>{lib}</div>
+                </div>
+                <button
+                  onClick={() => setKebabFor((v) => (v === lib ? null : lib))}
+                  className="rounded-md p-1 text-neutral-400 hover:bg-black/5 hover:text-neutral-700 dark:hover:bg-white/10 dark:hover:text-white"
+                  aria-label={`Options for ${libraryDisplayName(lib)}`} aria-haspopup="menu" aria-expanded={kebabFor === lib}
+                >
+                  <MoreVertical className="h-4 w-4" />
+                </button>
+              </div>
+              {kebabFor === lib && (
+                <div className="animate-pop-in absolute right-2 top-10 z-50 w-52 rounded-xl border border-black/10 bg-white p-1.5 shadow-2xl dark:border-white/10 dark:bg-[#23252b]" onMouseDown={(e) => e.stopPropagation()}>
+                  <button className={menuItemCls} onClick={() => { setKebabFor(null); void window.api?.revealFolder(lib).catch(() => undefined); }}>
+                    <FolderOpen className="h-4 w-4" /> Reveal in Explorer
+                  </button>
+                  <button className={`${menuItemCls} !text-red-600 dark:!text-red-400`} onClick={() => { setKebabFor(null); setConfirmRemove(lib); }}>
+                    <Trash2 className="h-4 w-4" /> Remove library…
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+          {libraries.length === 0 && (
+            <p className="px-2.5 py-4 text-[13px] leading-relaxed text-neutral-400">
+              No libraries yet. Open a folder containing PDFs to get started.
+            </p>
+          )}
+        </aside>
+
+        {/* Create / open */}
+        <main className="relative flex min-w-0 flex-1 flex-col items-center overflow-y-auto px-6 py-8">
+          <button onClick={onClose} className="absolute right-3 top-3 rounded-md p-1.5 text-neutral-400 hover:bg-black/5 hover:text-neutral-700 dark:hover:bg-white/10 dark:hover:text-white" aria-label="Close manage libraries">
+            <X className="h-4 w-4" />
+          </button>
+          <PenguinIcon className="mt-4 h-20 w-20" />
+          <h2 className="mt-3 text-3xl font-bold">Penguin</h2>
+          <p className="mt-1 text-sm text-neutral-400">Version {pkgJson.version}</p>
+
+          <div className="mt-9 w-full max-w-[480px] divide-y divide-black/[0.06] rounded-2xl border border-black/[0.07] bg-black/[0.03] dark:divide-white/[0.07] dark:border-white/[0.08] dark:bg-white/[0.04]">
+            <div className="flex items-center gap-4 px-5 py-4">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-neutral-800 dark:text-neutral-100">Open folder as library</div>
+                <div className="mt-0.5 text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">Choose an existing folder containing PDF books.</div>
+              </div>
+              <button onClick={openPicker} className="shrink-0 rounded-lg bg-accent px-5 py-2 text-sm font-medium text-white shadow-sm hover:bg-accent-hover">Open</button>
+            </div>
+            <div className="flex items-center gap-4 px-5 py-4">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-neutral-800 dark:text-neutral-100">Create new library folder</div>
+                <div className="mt-0.5 text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">Create a new empty folder and open it as a library.</div>
+              </div>
+              <button onClick={openPicker} className="shrink-0 rounded-lg border border-black/15 px-5 py-2 text-sm font-medium hover:bg-black/5 dark:border-white/15 dark:hover:bg-white/10">Create</button>
+            </div>
+          </div>
+        </main>
+      </div>
+
+      {confirmRemove && (
+        <Modal title="Remove library?" onClose={() => setConfirmRemove(null)}>
+          <p className="text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
+            <span className="font-semibold text-neutral-900 dark:text-white">{libraryDisplayName(confirmRemove)}</span> will be removed from Penguin.
+            The folder and your PDF files on disk are not touched.
+          </p>
+          <p className="mt-2 break-all rounded-lg bg-black/[0.04] px-2.5 py-1.5 text-[11px] text-neutral-500 dark:bg-white/[0.06]">{confirmRemove}</p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button onClick={() => setConfirmRemove(null)} className="rounded-lg px-3 py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/10">Cancel</button>
+            <button
+              onClick={() => {
+                const lib = confirmRemove;
+                setConfirmRemove(null);
+                void removeLibrary(lib);
+              }}
+              className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover"
+            >Remove library</button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 type AppSettingsTheme = 'light' | 'dark' | 'system';
 
 // ---------------------------------------------------------------- shell
@@ -909,6 +1196,27 @@ export function LibraryShell() {
   const [collectionMenu, setCollectionMenu] = useState<CollectionMenuState | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('penguin-sidebar-collapsed') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('penguin-sidebar-collapsed', sidebarCollapsed ? '1' : '0'); } catch { /* private mode */ }
+  }, [sidebarCollapsed]);
+  const [vaultMenuOpen, setVaultMenuOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  useEffect(() => {
+    if (!vaultMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('[data-vault-switcher]')) setVaultMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setVaultMenuOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [vaultMenuOpen]);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -944,33 +1252,46 @@ export function LibraryShell() {
   return (
     <div className="flex h-full">
       {/* Sidebar */}
-      <aside className="flex w-[238px] shrink-0 flex-col border-r border-black/[0.07] bg-[#efece3]/70 dark:border-white/[0.07] dark:bg-[#17181c]">
-        <div className="px-4 pb-3 pt-4">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-black/10 dark:bg-white"><PenguinIcon className="h-7 w-7" /></span>
-            <div className="min-w-0">
-              <div className="text-sm font-bold leading-tight">Penguin</div>
-              <div className="truncate text-[11px] text-neutral-500 dark:text-neutral-400" title={libraries.join('\n')}>
-                {libraries.length ? `${visible.length} document${visible.length === 1 ? '' : 's'}` : 'No folder selected'}
-              </div>
-            </div>
-          </div>
+      <aside className={`flex shrink-0 flex-col border-r border-black/[0.07] bg-[#efece3]/70 transition-[width] duration-200 dark:border-white/[0.07] dark:bg-[#17181c] ${sidebarCollapsed ? 'w-[68px]' : 'w-[238px]'}`}>
+        <div className={sidebarCollapsed ? 'px-2 pb-3 pt-4' : 'px-4 pb-3 pt-4'}>
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            aria-expanded={!sidebarCollapsed}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={`flex w-full items-center gap-2.5 rounded-xl ${sidebarCollapsed ? 'justify-center' : ''}`}
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/10 dark:bg-white"><PenguinIcon className="h-9 w-9" /></span>
+            {!sidebarCollapsed && (
+              <span className="min-w-0 text-left">
+                <span className="block text-sm font-bold leading-tight">Penguin</span>
+                <span className="block truncate text-[11px] text-neutral-500 dark:text-neutral-400" title={libraries.join('\n')}>
+                  {libraries.length ? `${visible.length} document${visible.length === 1 ? '' : 's'}` : 'No folder selected'}
+                </span>
+              </span>
+            )}
+          </button>
         </div>
 
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-2.5 pb-3">
-          <NavItem icon={<LibraryIcon className="h-4 w-4" />} label="All Documents" count={visible.length} active={view === 'all'} onClick={() => setView('all')} />
-          <NavItem icon={<BookOpen className="h-4 w-4" />} label="Currently Reading" count={reading.length} active={view === 'reading'} onClick={() => setView('reading')} />
-          <NavItem icon={<CalendarPlus className="h-4 w-4" />} label="Recently Added" active={view === 'recent-added'} onClick={() => setView('recent-added')} />
-          <NavItem icon={<Clock className="h-4 w-4" />} label="Recently Opened" active={view === 'recent-opened'} onClick={() => setView('recent-opened')} />
-          <NavItem icon={<CheckCircle2 className="h-4 w-4" />} label="Completed" count={visible.filter((d) => d.progress >= 0.99).length} active={view === 'completed'} onClick={() => setView('completed')} />
-          <NavItem icon={<Star className="h-4 w-4" />} label="Favorites" count={visible.filter((d) => d.favorite).length} active={view === 'favorites'} onClick={() => setView('favorites')} />
+          <NavItem icon={<LibraryIcon className="h-4 w-4" />} label="All Documents" count={visible.length} active={view === 'all'} onClick={() => setView('all')} collapsed={sidebarCollapsed} />
+          <NavItem icon={<BookOpen className="h-4 w-4" />} label="Currently Reading" count={reading.length} active={view === 'reading'} onClick={() => setView('reading')} collapsed={sidebarCollapsed} />
+          <NavItem icon={<CalendarPlus className="h-4 w-4" />} label="Recently Added" active={view === 'recent-added'} onClick={() => setView('recent-added')} collapsed={sidebarCollapsed} />
+          <NavItem icon={<Clock className="h-4 w-4" />} label="Recently Opened" active={view === 'recent-opened'} onClick={() => setView('recent-opened')} collapsed={sidebarCollapsed} />
+          <NavItem icon={<CheckCircle2 className="h-4 w-4" />} label="Completed" count={visible.filter((d) => d.progress >= 0.99).length} active={view === 'completed'} onClick={() => setView('completed')} collapsed={sidebarCollapsed} />
+          <NavItem icon={<Star className="h-4 w-4" />} label="Favorites" count={visible.filter((d) => d.favorite).length} active={view === 'favorites'} onClick={() => setView('favorites')} collapsed={sidebarCollapsed} />
 
-          <div className="flex items-center justify-between px-2.5 pb-1 pt-4">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Collections</span>
-            <button onClick={() => setDialog({ kind: 'collection-new' })} className="rounded p-0.5 text-neutral-500 hover:bg-black/5 dark:hover:bg-white/10" aria-label="Create collection">
-              <Plus className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          {sidebarCollapsed ? (
+            <div className="mx-2 my-3 border-t border-black/[0.08] dark:border-white/[0.08]" />
+          ) : (
+            <div className="flex items-center justify-between px-2.5 pb-1 pt-4">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Collections</span>
+              <button onClick={() => setDialog({ kind: 'collection-new' })} className="rounded p-0.5 text-neutral-500 hover:bg-black/5 dark:hover:bg-white/10" aria-label="Create collection">
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           {collections.map((c) => (
             <div key={c.id} className="group flex items-center">
               <button
@@ -984,33 +1305,85 @@ export function LibraryShell() {
                     y: Math.min(e.clientY, window.innerHeight - 250),
                   });
                 }}
-                title="Right-click for collection options"
-                className={`flex flex-1 items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[13px] ${view === `collection:${c.id}` ? 'bg-accent font-medium text-white' : 'text-neutral-700 hover:bg-black/[0.05] dark:text-neutral-300 dark:hover:bg-white/[0.07]'}`}
+                title={sidebarCollapsed ? `${c.name} (right-click for options)` : 'Right-click for collection options'}
+                aria-label={sidebarCollapsed ? c.name : undefined}
+                className={`flex flex-1 items-center rounded-lg text-left text-[13px] ${sidebarCollapsed ? 'justify-center px-0 py-2.5' : 'gap-2.5 px-2.5 py-[7px]'} ${view === `collection:${c.id}` ? 'bg-accent font-medium text-white' : 'text-neutral-700 hover:bg-black/[0.05] dark:text-neutral-300 dark:hover:bg-white/[0.07]'}`}
               >
                 <CollectionGlyph icon={c.icon} color={view === `collection:${c.id}` ? '#fff' : c.color} className="h-4 w-4 shrink-0" />
-                <span className="flex-1 truncate">{c.name}</span>
-                <span className={`text-[11px] tabular-nums ${view === `collection:${c.id}` ? 'text-white/80' : 'text-neutral-400'}`}>{c.documentCount}</span>
+                {!sidebarCollapsed && <span className="flex-1 truncate">{c.name}</span>}
+                {!sidebarCollapsed && <span className={`text-[11px] tabular-nums ${view === `collection:${c.id}` ? 'text-white/80' : 'text-neutral-400'}`}>{c.documentCount}</span>}
               </button>
             </div>
           ))}
-          {collections.length === 0 && <p className="px-2.5 text-xs text-neutral-400">Create one to group related books.</p>}
+          {collections.length === 0 && !sidebarCollapsed && <p className="px-2.5 text-xs text-neutral-400">Create one to group related books.</p>}
 
-          <div className="px-2.5 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Library folders</div>
-          <div className="space-y-1 px-1">
-            {libraries.map((lib) => (
-              <div key={lib} className="flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400" title={lib}>
-                <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{lib.split(/[\\/]/).filter(Boolean).pop() ?? lib}</span>
-              </div>
-            ))}
-            <button onClick={() => void selectFolder()} className="flex items-center gap-1.5 rounded-md px-1 py-1 text-xs font-medium text-accent hover:underline">
-              <Plus className="h-3.5 w-3.5" /> Add folder
-            </button>
-          </div>
         </nav>
 
-        <div className="border-t border-black/[0.07] p-2.5 dark:border-white/[0.07]">
-          <NavItem icon={<SettingsIcon className="h-4 w-4" />} label="Settings" active={settingsOpen} onClick={() => setSettingsOpen(true)} />
+        {/* Library switcher (Obsidian-style vault button) + Settings */}
+        <div className="relative border-t border-black/[0.07] p-2.5 dark:border-white/[0.07]" data-vault-switcher>
+          {vaultMenuOpen && (
+            <div
+              className={`animate-pop-in absolute z-50 w-[300px] rounded-2xl border border-black/10 bg-white p-1.5 shadow-2xl dark:border-white/10 dark:bg-[#23252b] ${sidebarCollapsed ? 'bottom-0 left-full ml-2' : 'bottom-full left-2.5 mb-2'}`}
+              onMouseDown={(e) => e.stopPropagation()}
+              role="menu" aria-label="Libraries"
+            >
+              <div className="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">Penguin libraries</div>
+              {libraries.map((lib) => (
+                <button
+                  key={lib}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+                  title={lib}
+                  onClick={() => { setVaultMenuOpen(false); void window.api?.revealFolder(lib).catch(() => undefined); }}
+                >
+                  <FolderOpen className="h-4 w-4 shrink-0 text-neutral-500" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium text-neutral-800 dark:text-neutral-100">{libraryDisplayName(lib)}</span>
+                    <span className="block truncate text-[11px] text-neutral-400">{lib}</span>
+                  </span>
+                  <Check className="h-4 w-4 shrink-0 text-accent" />
+                </button>
+              ))}
+              {libraries.length === 0 && (
+                <p className="px-2.5 py-2 text-[13px] text-neutral-400">No libraries yet</p>
+              )}
+              <div className="mx-2 my-1 border-t border-black/[0.07] dark:border-white/[0.08]" />
+              <button
+                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] text-neutral-700 hover:bg-black/[0.05] dark:text-neutral-200 dark:hover:bg-white/[0.08]"
+                onClick={() => { setVaultMenuOpen(false); setManageOpen(true); }}
+              >
+                <LibraryIcon className="h-4 w-4 shrink-0" /> Manage libraries…
+              </button>
+            </div>
+          )}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setVaultMenuOpen((v) => !v)}
+              aria-expanded={vaultMenuOpen}
+              aria-label="Switch library"
+              title={sidebarCollapsed ? 'Libraries' : undefined}
+              className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-[7px] text-[13px] transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.07] ${sidebarCollapsed ? 'justify-center' : ''}`}
+            >
+              <FolderOpen className="h-4 w-4 shrink-0 text-neutral-500" />
+              {!sidebarCollapsed && (
+                <>
+                  <span className="min-w-0 flex-1 truncate text-left font-medium">
+                    {libraries.length === 0 ? 'No library' : libraries.length === 1 ? libraryDisplayName(libraries[0] as string) : `${libraries.length} libraries`}
+                  </span>
+                  <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Settings"
+              title="Settings"
+              className={`shrink-0 rounded-lg p-2 transition-colors ${settingsOpen ? 'bg-accent text-white shadow-sm' : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-white'}`}
+            >
+              <SettingsIcon className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -1197,6 +1570,7 @@ export function LibraryShell() {
 
       <Dialogs dialog={dialog} setDialog={setDialog} />
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {manageOpen && <ManageLibrariesModal onClose={() => setManageOpen(false)} />}
     </div>
   );
 }

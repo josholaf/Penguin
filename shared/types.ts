@@ -123,6 +123,7 @@ export interface PdfApi {
   selectFolder: () => Promise<LibraryState | null>;
   rescan: () => Promise<LibraryState>;
   removeLibrary: (path: string) => Promise<LibraryState>;
+  revealFolder: (path: string) => Promise<void>;
   updateMetadata: (id: string, meta: ExtractedMetadata, thumbnail: string | null, error: string | null) => Promise<void>;
   setProgress: (id: string, page: number, progress: number) => Promise<void>;
   touchOpened: (id: string) => Promise<PdfDocumentRecord | null>;
@@ -146,6 +147,9 @@ export interface PdfApi {
   }) => Promise<Annotation>;
   updateAnnotationNote: (id: number, note: string) => Promise<void>;
   deleteAnnotation: (id: number) => Promise<void>;
+  /** Serialized Mozilla editor annotations (JSON strings) for a document. */
+  getNativeAnnotations: (documentId: string) => Promise<string[]>;
+  saveNativeAnnotations: (documentId: string, editors: string[]) => Promise<void>;
   updateSettings: (settings: Partial<AppSettings>) => Promise<AppSettings>;
   listTtsVoices: () => Promise<TtsVoiceInfo[]>;
   synthesizeSpeech: (text: string, voiceId: string) => Promise<string>;

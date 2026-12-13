@@ -1,39 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Bookmark, BookmarkPlus, Copy, Headphones, Highlighter, Loader2,
-  MessageSquareText, NotebookPen, Pause, Play, Power, Settings2, SkipBack,
-  SkipForward, Square, Trash2, Underline, X,
+  ArrowLeft, Bookmark, BookmarkPlus, Headphones, Loader2,
+  Pause, Play, Power, SkipBack,
+  SkipForward, Square, Trash2, X,
 } from 'lucide-react';
 import type {
-  Annotation as AnnotationRecord, Bookmark as BookmarkRecord, TtsVoiceInfo,
+  Bookmark as BookmarkRecord, TtsVoiceInfo,
 } from '@shared/types';
 import { useLibraryStore } from '../store';
 import { displayTitle } from '../lib/pdf';
-import { SettingsModal } from './Library';
 import { MenuSelect } from './MenuSelect';
 
 interface OutlineEntry { title: string; page: number | null; depth: number }
-interface SelectionPopup {
-  x: number; y: number; text: string; page: number;
-  rects: { x: number; y: number; w: number; h: number }[];
-}
-type SidebarTab = 'toc' | 'bookmarks' | 'search' | 'notes';
-
-const HIGHLIGHT_COLORS = [
-  { label: 'Yellow highlight', value: '#facc15' },
-  { label: 'Green highlight', value: '#4ade80' },
-  { label: 'Pink highlight', value: '#f472b6' },
-  { label: 'Blue highlight', value: '#60a5fa' },
-] as const;
-const DEFAULT_HIGHLIGHT_COLOR: string = HIGHLIGHT_COLORS[0].value;
-const UNDERLINE_COLOR = '#f97316';
 
 /**
  * Firefox-style reader: Mozilla's official PDF.js viewer (web/viewer.html)
  * embedded same-origin, bridged via postMessage (see scripts/penguin-bridge.js).
- * The bridge relays page changes, selection (word-trimmed + column-filtered),
- * outline, and page text; Penguin renders highlights, notes, bookmarks and
- * Piper narration around it.
+ * Highlights/notes are Mozilla's native annotation editors (toolbar Highlight
+ * and Free Text tools); Penguin only persists their serialized form, relays
+ * page changes/outline/page text, and adds bookmarks + Piper narration.
  */
 export function Reader({ documentId }: { documentId: string }) {
   const doc = useLibraryStore((s) => s.documents.find((d) => d.id === documentId));
@@ -47,16 +32,9 @@ export function Reader({ documentId }: { documentId: string }) {
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
   const [outline, setOutline] = useState<OutlineEntry[]>([]);
-  const [annotations, setAnnotations] = useState<AnnotationRecord[]>([]);
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [activeHighlightColor, setActiveHighlightColor] = useState<string>(DEFAULT_HIGHLIGHT_COLOR);
-  const [selection, setSelection] = useState<SelectionPopup | null>(null);
-  const [noteDraft, setNoteDraft] = useState<SelectionPopup | null>(null);
-  const [noteText, setNoteText] = useState('');
-  const [editingAnnotation, setEditingAnnotation] = useState<AnnotationRecord | null>(null);
-  const [editNoteText, setEditNoteText] = useState('');
+
 
   // ---- listen (read-aloud) state --------------------------------------
   const [listenOpen, setListenOpen] = useState(false);
@@ -77,7 +55,7 @@ export function Reader({ documentId }: { documentId: string }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const currentPageRef = useRef(1);
   const numPagesRef = useRef(0);
-  const annotationsRef = useRef<AnnotationRecord[]>([]);
+  const nativeSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const textRequestsRef = useRef(new Map<string, (texts: Record<string, string>) => void>());
   const textReqSeqRef = useRef(0);
@@ -91,7 +69,7 @@ export function Reader({ documentId }: { documentId: string }) {
   const ttsPiperVoiceRef = useRef(settings.ttsPiperVoice);
   const initialPageRef = useRef(doc?.lastPage ?? 1);
 
-  useEffect(() => { annotationsRef.current = annotations; }, [annotations]);
+
   useEffect(() => { ttsEngineRef.current = settings.ttsEngine; }, [settings.ttsEngine]);
   useEffect(() => { ttsPiperVoiceRef.current = settings.ttsPiperVoice; }, [settings.ttsPiperVoice]);
   useEffect(() => { listenRateRef.current = listenRate; try { localStorage.setItem('pdf-lib-listen-rate', String(listenRate)); } catch { /* private mode */ } }, [listenRate]);
@@ -152,6 +130,16 @@ export function Reader({ documentId }: { documentId: string }) {
         const start = Math.min(Math.max(1, initialPageRef.current), n || 1);
         currentPageRef.current = start;
         setCurrentPage(start);
+        // (Re)restore native editor annotations for every fresh viewer load.
+        if (api) {
+          void api.getNativeAnnotations(documentId).then((rows) => {
+            if (rows.length === 0) return;
+            const editors = rows
+              .map((r) => { try { return JSON.parse(r) as unknown; } catch { return null; } })
+              .filter((e) => e !== null);
+            if (editors.length > 0) sendToFrame({ type: 'penguin:restoreNative', editors });
+          }).catch(() => undefined);
+        }
       } else if (d.type === 'penguin:page') {
         const page = d.page as number;
         currentPageRef.current = page;
@@ -159,28 +147,17 @@ export function Reader({ documentId }: { documentId: string }) {
         saveProgressForPage(page);
       } else if (d.type === 'penguin:outline') {
         setOutline((d.items as OutlineEntry[]) ?? []);
-      } else if (d.type === 'penguin:selection') {
-        const frameRect = iframeRef.current.getBoundingClientRect();
-        const x = frameRect.left + (d.x as number);
-        const y = frameRect.top + (d.y as number) + 10;
-        setSelection({
-          x: Math.max(8, Math.min(x, window.innerWidth - 360)),
-          y: Math.max(8, Math.min(y, window.innerHeight - 130)),
-          text: d.text as string,
-          page: d.page as number,
-          rects: d.rects as SelectionPopup['rects'],
-        });
+      } else if (d.type === 'penguin:nativeEditors') {
+        const serialized = ((d.editors as unknown[]) ?? []).map((e) => JSON.stringify(e));
+        if (nativeSaveTimerRef.current) clearTimeout(nativeSaveTimerRef.current);
+        nativeSaveTimerRef.current = setTimeout(() => {
+          void api?.saveNativeAnnotations(documentId, serialized).catch(() => undefined);
+        }, 400);
       } else if (d.type === 'penguin:textResult') {
         const pending = textRequestsRef.current.get(d.requestId as string);
         if (pending) {
           textRequestsRef.current.delete(d.requestId as string);
           pending((d.texts as Record<string, string>) ?? {});
-        }
-      } else if (d.type === 'penguin:annotationClick') {
-        const ann = annotationsRef.current.find((a) => a.id === d.id);
-        if (ann) {
-          setEditingAnnotation(ann);
-          setEditNoteText(ann.note);
         }
       }
     };
@@ -195,17 +172,14 @@ export function Reader({ documentId }: { documentId: string }) {
       if (!api) return;
       try { await api.touchOpened(documentId); } catch { /* non-fatal */ }
       try {
-        const [b, a] = await Promise.all([api.listBookmarks(documentId), api.listAnnotations(documentId)]);
-        if (!cancelled) { setBookmarks(b); setAnnotations(a); }
-      } catch { /* lists load lazily again on demand */ }
+        const b = await api.listBookmarks(documentId);
+        if (!cancelled) setBookmarks(b);
+      } catch { /* bookmarks load lazily again on demand */ }
     })();
     return () => { cancelled = true; };
   }, [api, documentId]);
 
-  // Send annotations + layout to the viewer frame whenever they change.
-  useEffect(() => {
-    if (frameReady) sendToFrame({ type: 'penguin:annotations', annotations });
-  }, [annotations, frameReady, sendToFrame]);
+
   useEffect(() => {
     if (frameReady) sendToFrame({ type: 'penguin:setLayout', layout: settings.defaultLayout });
   }, [settings.defaultLayout, frameReady, sendToFrame]);
@@ -426,59 +400,14 @@ export function Reader({ documentId }: { documentId: string }) {
     }
   }, [listening, speakSentence]);
 
-  // ---- selection actions --------------------------------------------------
-  const copySelectionText = useCallback(async () => {
-    if (!selection) return;
-    const text = selection.text;
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      try { document.execCommand('copy'); } catch { /* clipboard API preferred */ }
-      ta.remove();
-    }
-    setSelection(null);
-  }, [selection]);
-
-  const addAnnotation = useCallback(async (type: 'highlight' | 'underline' | 'note', note: string) => {
-    const target = noteDraft ?? selection;
-    if (!target || !api) return;
-    const created = await api.addAnnotation({
-      documentId, page: target.page, type,
-      text: target.text, color: type === 'underline' ? UNDERLINE_COLOR : activeHighlightColor,
-      rects: target.rects, note,
-    }).catch(() => null);
-    if (created) setAnnotations((prev) => [...prev, created]);
-    setSelection(null);
-    setNoteDraft(null);
-    setNoteText('');
-    try {
-      iframeRef.current?.contentWindow?.getSelection()?.removeAllRanges();
-    } catch { /* cross-origin in dev preview */ }
-  }, [selection, noteDraft, api, documentId, activeHighlightColor]);
-
-  // Dismiss the selection popup on outside mousedown / Escape (reader-level).
+  // Escape closes the bookmarks panel (selection is handled natively by Mozilla's viewer).
   useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (selection && !(e.target as HTMLElement).closest('[data-selection-popup]')) setSelection(null);
-    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSelection(null);
-        setBookmarksOpen(false);
-      }
+      if (e.key === 'Escape') setBookmarksOpen(false);
     };
-    window.addEventListener('mousedown', onDown);
     window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [selection]);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   if (!doc) {
     return (
@@ -515,10 +444,6 @@ export function Reader({ documentId }: { documentId: string }) {
         >
           {listenOpen ? <Power className="h-[18px] w-[18px]" /> : <Headphones className="h-[18px] w-[18px]" />}
         </button>
-        <button onClick={() => setSettingsOpen(true)} className={toolbarBtn} title="Settings" aria-label="Settings">
-          <Settings2 className="h-[18px] w-[18px]" />
-        </button>
-
         {bookmarksOpen && (
           <div className="absolute right-2 top-12 z-40 w-72 rounded-2xl border border-black/10 bg-white p-1.5 text-neutral-800 shadow-2xl dark:bg-[#23252b] dark:text-neutral-100" onMouseDown={(e) => e.stopPropagation()}>
             <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">My bookmarks</p>
@@ -674,104 +599,6 @@ export function Reader({ documentId }: { documentId: string }) {
         )}
       </div>
 
-      {/* Selection popup */}
-      {selection && (
-        <div
-          data-selection-popup
-          className="animate-pop-in fixed z-50 rounded-xl border border-black/10 bg-[#1b1c20] p-1.5 shadow-2xl"
-          style={{ left: selection.x, top: selection.y }}
-          onMouseDown={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-center gap-0.5">
-            <button onClick={() => void copySelectionText()} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-white hover:bg-white/15" title="Copy selected text">
-              <Copy className="h-3.5 w-3.5" /> Copy
-            </button>
-            <button onClick={() => void addAnnotation('highlight', '')} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-white hover:bg-white/15">
-              <Highlighter className="h-3.5 w-3.5" style={{ color: activeHighlightColor }} /> Highlight
-            </button>
-            <button onClick={() => void addAnnotation('underline', '')} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-white hover:bg-white/15">
-              <Underline className="h-3.5 w-3.5 text-orange-300" /> Underline
-            </button>
-            <button onClick={() => { setNoteDraft(selection); setNoteText(''); }} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-white hover:bg-white/15">
-              <NotebookPen className="h-3.5 w-3.5 text-amber-200" /> Note
-            </button>
-          </div>
-          <div className="mt-1 flex items-center gap-1.5 border-t border-white/10 px-1 pt-1.5" role="group" aria-label="Highlight colour">
-            {HIGHLIGHT_COLORS.map((c) => (
-              <button
-                key={c.value}
-                type="button"
-                aria-label={c.label}
-                title={c.label}
-                aria-pressed={activeHighlightColor === c.value}
-                onClick={() => setActiveHighlightColor(c.value)}
-                className={`h-5 w-5 rounded-full transition-transform hover:scale-110 ${activeHighlightColor === c.value ? 'ring-2 ring-white ring-offset-2 ring-offset-[#1b1c20]' : 'ring-1 ring-white/25'}`}
-                style={{ backgroundColor: c.value }}
-              />
-            ))}
-            <span className="ml-1 text-[10px] font-medium uppercase tracking-wide text-white/50">Colour</span>
-          </div>
-        </div>
-      )}
-
-      {/* Note draft modal */}
-      {noteDraft && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4" onMouseDown={() => setNoteDraft(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#23252b]" onMouseDown={(e) => e.stopPropagation()}>
-            <h3 className="flex items-center gap-2 text-sm font-semibold"><MessageSquareText className="h-4 w-4 text-accent" /> Note on page {noteDraft.page}</h3>
-            <p className="mt-2 line-clamp-3 rounded-lg bg-amber-100/70 px-2.5 py-1.5 text-xs italic text-neutral-700 dark:bg-amber-400/10 dark:text-neutral-200">“{noteDraft.text}”</p>
-            <textarea autoFocus value={noteText} onChange={(e) => setNoteText(e.target.value)} rows={4} placeholder="Write a note…"
-              className="mt-3 w-full rounded-lg border border-black/15 px-2.5 py-2 text-sm outline-none focus:border-accent dark:border-white/15 dark:bg-white/[0.04]" />
-            <div className="mt-3 flex justify-end gap-2">
-              <button onClick={() => setNoteDraft(null)} className="rounded-lg px-3 py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/10">Cancel</button>
-              <button disabled={!noteText.trim()} onClick={() => void addAnnotation('note', noteText.trim())} className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-40">Save note</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Existing annotation modal */}
-      {editingAnnotation && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4" onMouseDown={() => setEditingAnnotation(null)}>
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#23252b]" onMouseDown={(e) => e.stopPropagation()}>
-            <h3 className="flex items-center gap-2 text-sm font-semibold">
-              {editingAnnotation.type === 'note' ? <MessageSquareText className="h-4 w-4 text-accent" /> : <Highlighter className="h-4 w-4 text-accent" />}
-              {editingAnnotation.type === 'note' ? 'Note' : editingAnnotation.type === 'highlight' ? 'Highlight' : 'Underline'} · page {editingAnnotation.page}
-            </h3>
-            {editingAnnotation.text && <p className="mt-2 line-clamp-4 rounded-lg bg-amber-100/70 px-2.5 py-1.5 text-xs italic text-neutral-700 dark:bg-amber-400/10 dark:text-neutral-200">“{editingAnnotation.text}”</p>}
-            <textarea value={editNoteText} onChange={(e) => setEditNoteText(e.target.value)} rows={3} placeholder="Add a note…"
-              className="mt-3 w-full rounded-lg border border-black/15 px-2.5 py-2 text-sm outline-none focus:border-accent dark:border-white/15 dark:bg-white/[0.04]" />
-            <div className="mt-3 flex items-center gap-2">
-              <button
-                onClick={async () => {
-                  const id = editingAnnotation.id;
-                  setAnnotations((p) => p.filter((a) => a.id !== id));
-                  setEditingAnnotation(null);
-                  await api?.deleteAnnotation(id).catch(() => undefined);
-                }}
-                className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
-              >
-                <Trash2 className="h-4 w-4" /> Delete
-              </button>
-              <div className="flex-1" />
-              <button onClick={() => setEditingAnnotation(null)} className="rounded-lg px-3 py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/10">Close</button>
-              <button
-                onClick={async () => {
-                  const id = editingAnnotation.id;
-                  setAnnotations((p) => p.map((a) => (a.id === id ? { ...a, note: editNoteText } : a)));
-                  setEditingAnnotation(null);
-                  await api?.updateAnnotationNote(id, editNoteText).catch(() => undefined);
-                }}
-                className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover"
-              >
-                Save note
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }

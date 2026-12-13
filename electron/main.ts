@@ -255,6 +255,11 @@ function registerIpc(): void {
     return state;
   });
 
+  ipcMain.handle('library:revealFolder', async (_e, p: unknown) => {
+    const folder = assertInsideLibrary(assertString(p, 'folder', 1000));
+    await shell.openPath(folder);
+  });
+
   ipcMain.handle('library:restoreExcluded', async () => {
     db.restoreExcluded();
     const state = await scanAllLibraries();
@@ -417,6 +422,17 @@ function registerIpc(): void {
   });
   ipcMain.handle('annotations:delete', async (_e, id: unknown) => {
     if (typeof id === 'number') db.deleteAnnotation(id);
+  });
+  ipcMain.handle('annotations:getNative', async (_e, documentId: unknown) =>
+    db.getNativeAnnotations(assertString(documentId, 'document id', 100)));
+  ipcMain.handle('annotations:saveNative', async (_e, documentId: unknown, editors: unknown) => {
+    const docId = assertString(documentId, 'document id', 100);
+    if (!Array.isArray(editors)) throw new Error('Invalid editor data.');
+    const clean = editors
+      .slice(0, 5000)
+      .filter((e): e is string => typeof e === 'string' && e.length <= 200_000)
+      .map((e) => { JSON.parse(e); return e; });
+    db.saveNativeAnnotations(docId, clean);
   });
 
   ipcMain.handle('settings:update', async (_e, patch: unknown) => {

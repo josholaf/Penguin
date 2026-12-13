@@ -48,14 +48,15 @@ under your control.
 - **Professional reader** — Mozilla’s official PDF.js viewer (the
   Firefox-style interface: thumbnail/outline sidebar, find bar, zoom menu,
   secondary toolbar) embedded same-origin and bridged to Penguin for
-  progress, highlights, and narration. Page layout (single / continuous /
-  two-page) is set in Settings and applies live; selectable text with
-  word-trimmed, column-aware highlighting/copying.
+  progress, narration, and persistence of Mozilla’s native editor
+  annotations. Page layout (single / continuous / two-page) is set in
+  Settings and applies live.
 - **Reading progress** — saved automatically per document and restored on
   reopen.
-- **Annotations** — highlight selected text in four colours (yellow, green,
-  pink, blue — light tints blended so text stays readable), underline,
-  and notes; personal bookmarks. All stored locally.
+- **Annotations** — Mozilla’s native Highlight and Free Text editors from
+  the viewer toolbar (five colours, delete from the editor popup);
+  Penguin persists them locally and restores them on reopen. Personal
+  bookmarks are stored separately.
 - **Narration** — listen to documents with system text-to-speech or
   downloadable offline Piper voices, managed from Settings.
 - **Reader left rail** — slim icon rail (Contents, Search, Bookmarks,

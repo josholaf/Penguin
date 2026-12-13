@@ -5,6 +5,7 @@ const api = {
   selectFolder: () => ipcRenderer.invoke('library:selectFolder'),
   rescan: () => ipcRenderer.invoke('library:rescan'),
   removeLibrary: (path: string) => ipcRenderer.invoke('library:remove', path),
+  revealFolder: (path: string) => ipcRenderer.invoke('library:revealFolder', path),
   restoreExcluded: () => ipcRenderer.invoke('library:restoreExcluded'),
   updateMetadata: (id: string, meta: unknown, thumbnail: string | null, error: string | null) =>
     ipcRenderer.invoke('docs:updateMetadata', id, meta, thumbnail, error),
@@ -30,6 +31,8 @@ const api = {
   addAnnotation: (input: unknown) => ipcRenderer.invoke('annotations:add', input),
   updateAnnotationNote: (id: number, note: string) => ipcRenderer.invoke('annotations:updateNote', id, note),
   deleteAnnotation: (id: number) => ipcRenderer.invoke('annotations:delete', id),
+  getNativeAnnotations: (documentId: string) => ipcRenderer.invoke('annotations:getNative', documentId),
+  saveNativeAnnotations: (documentId: string, editors: string[]) => ipcRenderer.invoke('annotations:saveNative', documentId, editors),
   updateSettings: (settings: unknown) => ipcRenderer.invoke('settings:update', settings),
   listTtsVoices: () => ipcRenderer.invoke('tts:listVoices'),
   synthesizeSpeech: (text: string, voiceId: string) => ipcRenderer.invoke('tts:synthesize', text, voiceId),

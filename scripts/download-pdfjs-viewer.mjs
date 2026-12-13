@@ -38,7 +38,9 @@ function ensureBridgeInjected() {
 }
 
 if (!force && existsSync(viewerHtml) && existsSync(bridgeDest)) {
-  console.log('[download-pdfjs-viewer] viewer already present, skipping.');
+  // Always refresh the bridge script itself so bridge fixes ship without a re-download.
+  ensureBridgeInjected();
+  console.log('[download-pdfjs-viewer] viewer already present, bridge refreshed.');
   process.exit(0);
 }
 
