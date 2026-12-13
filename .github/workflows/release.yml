@@ -79,22 +79,25 @@ jobs:
               offline Piper voices, or your system's built-in voice.
             - Light, dark, and system themes with four accent colours.
 
-            ### What's new in v1.1.0
+            ### What's new in v1.2.0
 
-            - The reader is now Mozilla's official PDF.js viewer,
-              embedded same-origin and bridged to Penguin: reading
-              progress, highlights, notes, and text-to-speech narration
-              all work inside the familiar Firefox-style interface.
-            - Word-trimmed, column-aware text selection, so highlights
-              and copies contain whole words from a single column.
-            - PDFs are served same-origin with range streaming,
-              restricted to your registered library folders.
+            - Native annotations: Mozilla's built-in Highlight and
+              Free Text editors (five colours, delete from the editor
+              popup) are now persisted locally in SQLite and restored
+              when you reopen a document.
+            - Reveal folder: open any library folder in Explorer
+              straight from Penguin (restricted to your registered
+              library folders).
+            - The real penguin icon now appears across the app UI
+              and as the window favicon.
+            - Reader bridge fixes now apply without re-downloading
+              the viewer build.
 
             ### Downloads
 
-            - `Penguin-1.1.0-x64-setup.exe` — NSIS installer
+            - `Penguin-1.2.0-x64-setup.exe` — NSIS installer
               (per-user or custom install path)
-            - `Penguin-1.1.0-x64-portable.exe` — portable executable,
+            - `Penguin-1.2.0-x64-portable.exe` — portable executable,
               no installation required
 
             Both builds are 64-bit Windows 10/11. Everything runs
