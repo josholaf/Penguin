@@ -30,11 +30,19 @@ async function download(url, file) {
 function ensureBridgeInjected() {
   cpSync(bridgeSrc, bridgeDest);
   let html = readFileSync(viewerHtml, 'utf8');
+  const before = html;
   if (!html.includes('penguin-bridge.js')) {
     html = html.replace('</body>', '<script src="penguin-bridge.js"></script>\n</body>');
-    writeFileSync(viewerHtml, html);
     console.log('[download-pdfjs-viewer] injected penguin-bridge.js into viewer.html');
   }
+  // Tauri serves PDFs via the asset: protocol; let the viewer fetch from it.
+  if (!html.includes("connect-src 'self' asset:")) {
+    html = html.replace("connect-src 'self' blob:", "connect-src 'self' asset: blob:");
+  }
+  if (!html.includes("img-src 'self' asset:")) {
+    html = html.replace("img-src 'self' blob: data:", "img-src 'self' asset: blob: data:");
+  }
+  if (html !== before) writeFileSync(viewerHtml, html);
 }
 
 if (!force && existsSync(viewerHtml) && existsSync(bridgeDest)) {

@@ -174,7 +174,8 @@ async function pumpExtraction(
   if (!api) return;
   extractionRunning = true;
   try {
-    const pending = get().documents.filter((d) => !d.metadataExtracted);
+    // Retry previously failed extractions (e.g. transient fetch errors) once per launch.
+    const pending = get().documents.filter((d) => !d.metadataExtracted || d.error != null);
     const queue = [...pending];
     const workers = Array.from({ length: 2 }, async () => {
       for (;;) {
@@ -182,7 +183,7 @@ async function pumpExtraction(
         if (!doc) return;
         // The doc may have been removed/refreshed while queued.
         const current = get().documents.find((d) => d.id === doc.id);
-        if (!current || current.metadataExtracted) continue;
+        if (!current || (current.metadataExtracted && !current.error)) continue;
         try {
           const wantThumb = get().settings.showThumbnails;
           const { meta, thumbnail } = await extractMetadataAndThumbnail(pdfUrlForPath(current.path), wantThumb);

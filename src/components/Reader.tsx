@@ -8,7 +8,7 @@ import type {
   Bookmark as BookmarkRecord, TtsVoiceInfo,
 } from '@shared/types';
 import { useLibraryStore } from '../store';
-import { displayTitle } from '../lib/pdf';
+import { audioCacheUrl, displayTitle, viewerBaseUrl, viewerPdfUrl } from '../lib/pdf';
 import { MenuSelect } from './MenuSelect';
 
 interface OutlineEntry { title: string; page: number | null; depth: number }
@@ -86,14 +86,14 @@ export function Reader({ documentId }: { documentId: string }) {
     return () => window.speechSynthesis.removeEventListener('voiceschanged', load);
   }, []);
 
-  const pdfAppUrl = doc ? `app://-/pdf/${encodeURIComponent(doc.path)}` : '';
+  const pdfAppUrl = doc ? viewerPdfUrl(doc.path) : '';
   const initialZoom = settings.defaultZoomMode === 'fit-page'
     ? 'page-fit'
     : settings.defaultZoomMode === 'custom'
       ? String(Math.round(settings.defaultZoomScale * 100))
       : 'page-width';
   const iframeSrc = doc
-    ? `app://-/pdfjs-dist/web/viewer.html?file=${encodeURIComponent(pdfAppUrl)}#page=${Math.max(1, initialPageRef.current)}&zoom=${initialZoom}`
+    ? `${viewerBaseUrl()}?file=${encodeURIComponent(pdfAppUrl)}#page=${Math.max(1, initialPageRef.current)}&zoom=${initialZoom}`
     : '';
 
   const sendToFrame = useCallback((msg: Record<string, unknown>) => {
@@ -276,7 +276,7 @@ export function Reader({ documentId }: { documentId: string }) {
         audio.onerror = () => {
           if (listenTokenRef.current === token) speakSystemSentence(sentence, token, advance);
         };
-        audio.src = `audiofile://cache/${fileName}`;
+        audio.src = audioCacheUrl(fileName);
         audio.playbackRate = listenRateRef.current;
         audio.play()
           .then(() => { if (listenTokenRef.current === token) setListening(true); })

@@ -16,8 +16,31 @@ export function configurePdfWorker(): void {
  * a `pdffile:///C:/...` form gets its drive letter swallowed as the URL host
  * by Chromium's URL parser, which breaks Windows paths.
  */
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
 export function pdfUrlForPath(filePath: string): string {
+  if (isTauriRuntime()) return `http://app.localhost/pdf/${encodeURIComponent(filePath)}`;
   return `pdffile://doc/${encodeURIComponent(filePath)}`;
+}
+
+/** Same-origin URL for the embedded Mozilla viewer to load (Electron: app:// route; Tauri: http://app.localhost custom protocol). */
+export function viewerPdfUrl(filePath: string): string {
+  if (isTauriRuntime()) return `http://app.localhost/pdf/${encodeURIComponent(filePath)}`;
+  return `app://-/pdf/${encodeURIComponent(filePath)}`;
+}
+
+export function viewerBaseUrl(): string {
+  return isTauriRuntime() ? 'http://app.localhost/pdfjs-dist/web/viewer.html' : 'app://-/pdfjs-dist/web/viewer.html';
+}
+
+/** Audio element URL for a synthesized sentence (bare cache file name -> runtime scheme). */
+export function audioCacheUrl(fileNameOrUrl: string): string {
+  if (fileNameOrUrl.includes('://')) return fileNameOrUrl;
+  return isTauriRuntime()
+    ? `http://app.localhost/audio/${fileNameOrUrl}`
+    : `audiofile://cache/${fileNameOrUrl}`;
 }
 
 export function loadPdf(url: string): Promise<PDFDocumentProxy> {
