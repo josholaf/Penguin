@@ -114,3 +114,36 @@ body {
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
 .animate-pop-in { animation: popIn 140ms ease-out both; }
+
+/* ---- Reflowable book reader (EPUB/MOBI/DOCX/…) ---- */
+.reflow-content {
+  font-family: Georgia, 'Iowan Old Style', 'Times New Roman', serif;
+  line-height: 1.65;
+  color: #26221c;
+  word-wrap: break-word;
+}
+.reflow-content p { margin: 0 0 1em; }
+.reflow-content h1, .reflow-content h2, .reflow-content h3,
+.reflow-content h4, .reflow-content h5, .reflow-content h6 {
+  font-family: inherit;
+  font-weight: 700;
+  line-height: 1.3;
+  margin: 1.4em 0 0.6em;
+  scroll-margin-top: 16px;
+}
+.reflow-content h1 { font-size: 1.6em; }
+.reflow-content h2 { font-size: 1.4em; }
+.reflow-content h3 { font-size: 1.25em; }
+.reflow-content h4, .reflow-content h5, .reflow-content h6 { font-size: 1.1em; }
+.reflow-content img { max-width: 100%; height: auto; display: block; margin: 1em auto; }
+.reflow-content a { color: #175cd3; text-decoration: none; }
+.reflow-content a:hover { text-decoration: underline; }
+.reflow-content blockquote { margin: 1em 0; padding-left: 1em; border-left: 3px solid rgba(0,0,0,0.18); color: #4a443a; }
+.reflow-content ul, .reflow-content ol { margin: 0 0 1em 1.4em; }
+.reflow-content ul { list-style: disc; }
+.reflow-content ol { list-style: decimal; }
+.reflow-content table { border-collapse: collapse; margin: 1em 0; max-width: 100%; overflow-x: auto; display: block; }
+.reflow-content th, .reflow-content td { border: 1px solid rgba(0,0,0,0.18); padding: 0.35em 0.6em; }
+.reflow-content section { scroll-margin-top: 16px; }
+.reflow-hit { background: rgba(250, 204, 21, 0.55); color: inherit; border-radius: 2px; padding: 0 1px; }
+.reflow-hit-active { background: rgba(249, 115, 22, 0.65) !important; }

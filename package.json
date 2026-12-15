@@ -80,8 +80,13 @@
   },
   "dependencies": {
     "better-sqlite3": "^12.4.1",
+    "buffer": "^6.0.3",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.545.0",
+    "mammoth": "^1.13.1",
     "pdfjs-dist": "4.10.38",
+    "stream-browserify": "^3.0.0",
+    "word-extractor": "^1.0.4",
     "zustand": "^5.0.8"
   },
   "devDependencies": {

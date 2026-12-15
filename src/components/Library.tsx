@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  AlertTriangle, Archive, ArrowRightLeft, Baby, BookOpen, Bookmark, Brain, Briefcase,
+  AlertTriangle, Archive, ArrowLeft, ArrowRight, ArrowRightLeft, Baby, BookOpen, Bookmark, Brain, Briefcase, Compass,
   CalendarPlus, Check, CheckCircle2, ChevronsUpDown, Clock, Download, ExternalLink, EyeOff, FileText, FlaskConical,
   Folder, FolderOpen, Globe, GraduationCap, Headphones, Heart, HeartPulse, Home, Languages, LayoutGrid,
-  Library as LibraryIcon, List, MoreVertical, NotebookPen, Palette, Pencil, Pill, Plus,
-  RefreshCw, Search, Settings as SettingsIcon, Sparkles, Star, Stethoscope, Target, Trash2, X,
+  Library as LibraryIcon, List, Loader2, MoreVertical, NotebookPen, Palette, Pencil, Pill, Plus,
+  RefreshCw, RotateCw, Search, Settings as SettingsIcon, Sparkles, Star, Stethoscope, Target, Trash2, X,
   icons as lucideIcons,
 } from 'lucide-react';
-import type { AccentColor, Collection, PdfDocumentRecord, TtsVoiceInfo } from '@shared/types';
+import type { AccentColor, Collection, DownloadRecord, PdfDocumentRecord, TtsVoiceInfo } from '@shared/types';
 import { useLibraryStore, type NavView, type SortKey, type StatusFilter } from '../store';
 import { displayTitle, formatFileSize, formatRelativeTime } from '../lib/pdf';
 import { MenuSelect } from './MenuSelect';
@@ -253,7 +253,7 @@ function CoverImage({ doc, className }: { doc: PdfDocumentRecord; className?: st
       <span className="line-clamp-3 font-serif text-[13px] font-semibold leading-snug text-[#5c5340] dark:text-neutral-300">
         {displayTitle(doc)}
       </span>
-      <span className="text-[10px] uppercase tracking-[0.18em] text-[#8a7d5f] dark:text-neutral-500">PDF</span>
+      <span className="text-[10px] uppercase tracking-[0.18em] text-[#8a7d5f] dark:text-neutral-500">{(doc.format || 'pdf').toUpperCase()}</span>
     </div>
   );
 }
@@ -328,7 +328,7 @@ function BookCard({ doc }: { doc: PdfDocumentRecord }) {
         <FavoriteButton doc={doc} />
         {doc.error && (
           <span className="absolute bottom-2 left-2 flex items-center gap-1 rounded-md bg-red-700/90 px-1.5 py-0.5 text-[10px] font-medium text-white">
-            <AlertTriangle className="h-3 w-3" /> Unreadable PDF
+            <AlertTriangle className="h-3 w-3" /> Unreadable {(doc.format || 'pdf').toUpperCase()}
           </span>
         )}
       </div>
@@ -338,7 +338,7 @@ function BookCard({ doc }: { doc: PdfDocumentRecord }) {
           {doc.author ? `by ${doc.author}` : 'Author unknown'}
         </p>
         <p className="mt-1 text-[11px] text-neutral-400 dark:text-neutral-500">
-          PDF{doc.pages ? ` · ${doc.pages} page${doc.pages === 1 ? '' : 's'}` : ''} · {formatFileSize(doc.fileSize)}
+          {(doc.format || 'pdf').toUpperCase()}{(doc.format || 'pdf') === 'pdf' && doc.pages ? ` · ${doc.pages} page${doc.pages === 1 ? '' : 's'}` : ''} · {formatFileSize(doc.fileSize)}
         </p>
         <ProgressBar doc={doc} />
         <div className="mt-auto flex items-end justify-between pt-1">
@@ -377,7 +377,7 @@ function BookListRow({ doc }: { doc: PdfDocumentRecord }) {
         <p className="mt-0.5 truncate text-[11px] text-neutral-400">{doc.path}</p>
       </div>
       <div className="hidden w-28 shrink-0 text-right sm:block">
-        <div className="text-xs text-neutral-600 dark:text-neutral-300">{doc.pages ? `${doc.pages} page${doc.pages === 1 ? '' : 's'}` : '—'}</div>
+        <div className="text-xs text-neutral-600 dark:text-neutral-300">{(doc.format || 'pdf') === 'pdf' ? (doc.pages ? `${doc.pages} page${doc.pages === 1 ? '' : 's'}` : '—') : (doc.format || '').toUpperCase()}</div>
         <div className="text-[11px] text-neutral-400">{formatFileSize(doc.fileSize)}</div>
       </div>
       <div className="hidden w-36 shrink-0 md:block">
@@ -439,7 +439,7 @@ function Dialogs({ dialog, setDialog }: { dialog: DialogState; setDialog: (d: Di
 
   useEffect(() => {
     setError(null); setBusy(false);
-    if (dialog?.kind === 'rename') setName(dialog.doc.filename.replace(/\.pdf$/i, ''));
+    if (dialog?.kind === 'rename') setName(dialog.doc.filename.replace(/\.(pdf|epub|docx|doc|pptx|mobi|azw3|txt|html?|fb2)$/i, ''));
     if (dialog?.kind === 'collections') setMemberships(dialog.doc.collectionIds);
     if (dialog?.kind === 'move-collection') setMoveTarget(-1);
     if (dialog?.kind === 'collection-new') { setName(''); setColor(COLLECTION_COLORS[0]); setIcon('folder'); }
@@ -469,7 +469,7 @@ function Dialogs({ dialog, setDialog }: { dialog: DialogState; setDialog: (d: Di
         <div className="flex items-center gap-1 rounded-lg border border-black/15 px-2.5 py-2 focus-within:border-accent dark:border-white/15">
           <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void run(async () => { const s = await api?.renameFile(doc.id, name); if (s) applyState(s); }); }}
             className="min-w-0 flex-1 bg-transparent text-sm outline-none" />
-          <span className="text-sm text-neutral-400">.pdf</span>
+          <span className="text-sm text-neutral-400">.{doc.format || 'pdf'}</span>
         </div>
         {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
         <div className="mt-4 flex justify-end gap-2">
@@ -1169,8 +1169,265 @@ interface CollectionMenuState { collection: Collection; x: number; y: number }
 
 const NAV_LABELS: Record<string, string> = {
   all: 'All Documents', reading: 'Currently Reading', 'recent-added': 'Recently Added',
-  'recent-opened': 'Recently Opened', completed: 'Completed', favorites: 'Favorites',
+  'recent-opened': 'Recently Opened', completed: 'Completed', favorites: 'Favorites', discover: 'Discover', downloads: 'Downloads',
 };
+
+const DISCOVER_HOME = 'https://welib.gl/';
+
+const IS_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+/** In-app browser for discovering/reading books online (WeLib). Electron embeds a <webview>; Tauri overlays a native child webview positioned over the frame. */
+function DiscoverView() {
+  const webviewRef = useRef<any>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const api = window.api;
+  const [urlText, setUrlText] = useState(DISCOVER_HOME);
+  const [loading, setLoading] = useState(true);
+  const [canBack, setCanBack] = useState(false);
+  const [canFwd, setCanFwd] = useState(false);
+
+  // Electron <webview> events.
+  useEffect(() => {
+    if (IS_TAURI) return;
+    const wv = webviewRef.current as any;
+    if (!wv) return;
+    const syncNav = () => {
+      try {
+        setCanBack(wv.canGoBack());
+        setCanFwd(wv.canGoForward());
+      } catch { /* webview not ready */ }
+    };
+    const onNavigate = (e: any) => {
+      if (e?.url) setUrlText(e.url);
+      syncNav();
+    };
+    const onStart = () => setLoading(true);
+    const onStop = () => { setLoading(false); syncNav(); };
+    wv.addEventListener('did-navigate', onNavigate);
+    wv.addEventListener('did-navigate-in-page', onNavigate);
+    wv.addEventListener('did-start-loading', onStart);
+    wv.addEventListener('did-stop-loading', onStop);
+    return () => {
+      try {
+        wv.removeEventListener('did-navigate', onNavigate);
+        wv.removeEventListener('did-navigate-in-page', onNavigate);
+        wv.removeEventListener('did-start-loading', onStart);
+        wv.removeEventListener('did-stop-loading', onStop);
+      } catch { /* tearing down */ }
+    };
+  }, []);
+
+  // Tauri: keep the native child webview positioned over the frame.
+  useEffect(() => {
+    if (!IS_TAURI || !api?.discoverShow) return;
+    const sync = () => {
+      const el = frameRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      void api.discoverShow?.({ x: r.left, y: r.top, width: r.width, height: r.height }).catch(() => undefined);
+    };
+    sync();
+    const ro = new ResizeObserver(sync);
+    if (frameRef.current) ro.observe(frameRef.current);
+    window.addEventListener('resize', sync);
+    const t = setTimeout(sync, 350);
+    const unsub = api.onDiscoverState?.((e) => {
+      if (e.url) setUrlText(e.url);
+      setLoading(e.loading);
+      setCanBack(true);
+      setCanFwd(true);
+    });
+    return () => {
+      clearTimeout(t);
+      ro.disconnect();
+      window.removeEventListener('resize', sync);
+      unsub?.();
+      void api.discoverHide?.().catch(() => undefined);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const resolveDiscoverInput = (raw: string): string => {
+    const text = raw.trim();
+    if (/^https?:\/\//i.test(text)) return text;
+    // Domain-like input (no spaces, contains a dot) navigates; anything else is a book search.
+    if (/^[^\s]+\.[^\s]+$/.test(text)) return `https://${text}`;
+    return `https://welib.gl/search?q=${encodeURIComponent(text)}`;
+  };
+
+  const navigateTo = (raw: string) => {
+    if (!raw.trim()) return;
+    const u = resolveDiscoverInput(raw);
+    if (IS_TAURI) {
+      void api?.discoverNavigate?.(u).catch(() => undefined);
+    } else {
+      try { webviewRef.current?.loadURL(u); } catch { /* not ready */ }
+    }
+  };
+  const goBack = () => {
+    if (IS_TAURI) void api?.discoverBack?.().catch(() => undefined);
+    else { try { webviewRef.current?.goBack(); } catch { /* noop */ } }
+  };
+  const goFwd = () => {
+    if (IS_TAURI) void api?.discoverForward?.().catch(() => undefined);
+    else { try { webviewRef.current?.goForward(); } catch { /* noop */ } }
+  };
+  const reload = () => {
+    if (IS_TAURI) void api?.discoverReload?.().catch(() => undefined);
+    else { try { webviewRef.current?.reload(); } catch { /* noop */ } }
+  };
+  const btnCls = 'rounded-lg p-2 text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 disabled:opacity-35 dark:text-neutral-300 dark:hover:bg-white/10 dark:hover:text-white';
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center gap-1.5 px-3 pt-3">
+        <button className={btnCls} disabled={!canBack} onClick={goBack} title="Back" aria-label="Back"><ArrowLeft className="h-4 w-4" /></button>
+        <button className={btnCls} disabled={!canFwd} onClick={goFwd} title="Forward" aria-label="Forward"><ArrowRight className="h-4 w-4" /></button>
+        <button className={btnCls} onClick={reload} title="Reload" aria-label="Reload"><RotateCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /></button>
+        <button className={btnCls} onClick={() => navigateTo(DISCOVER_HOME)} title="WeLib home" aria-label="WeLib home"><Home className="h-4 w-4" /></button>
+        <form
+          className="relative min-w-0 flex-1"
+          onSubmit={(e) => { e.preventDefault(); navigateTo(urlText); }}
+        >
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+          <input
+            value={urlText}
+            onChange={(e) => setUrlText(e.target.value)}
+            aria-label="Discover address bar"
+            placeholder="Search books or enter a web address"
+            className="w-full rounded-lg border border-black/10 bg-white py-2 pl-9 pr-8 text-sm outline-none transition-colors placeholder:text-neutral-400 focus:border-accent dark:border-white/10 dark:bg-[#1d1f24]"
+          />
+        </form>
+        <button
+          className={btnCls}
+          title="Open in external browser"
+          aria-label="Open in external browser"
+          onClick={() => {
+            const u = resolveDiscoverInput(urlText);
+            void window.api?.openExternal(u).catch(() => undefined);
+          }}
+        ><ExternalLink className="h-4 w-4" /></button>
+      </div>
+      <p className="px-3 pb-2 pt-1 text-[11px] leading-relaxed text-neutral-400">
+        Downloads save into your current library folder and appear in your library automatically. Only download content you have the rights to use.
+      </p>
+      <div ref={frameRef} className="relative min-h-0 flex-1 overflow-hidden bg-white dark:bg-[#141518]">
+        {IS_TAURI ? (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <span className="flex items-center gap-2 text-[13px] font-medium text-neutral-400">
+              <Loader2 className="h-4 w-4 animate-spin text-accent" /> Loading WeLib…
+            </span>
+          </div>
+        ) : createElement('webview', {
+          ref: webviewRef,
+          src: DISCOVER_HOME,
+          partition: 'persist:discover',
+          className: 'absolute inset-0 h-full w-full',
+          allowpopups: 'true',
+        })}
+        {loading && !IS_TAURI && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-white/60 dark:bg-black/40">
+            <span className="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-[13px] font-medium shadow-lift dark:bg-[#23252b]">
+              <Loader2 className="h-4 w-4 animate-spin text-accent" /> Loading…
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Downloads started from Discover, with progress and shortcuts to the saved file. */
+function DownloadsView() {
+  const downloads = useLibraryStore((s) => s.downloads);
+  const setDownloads = useLibraryStore((s) => s.setDownloads);
+  const libraries = useLibraryStore((s) => s.libraries);
+  const currentLibraryPath = useLibraryStore((s) => s.settings.currentLibraryPath);
+  const api = window.api;
+
+  useEffect(() => {
+    void api?.listDownloads().then((d) => setDownloads(d)).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const hasFinished = downloads.some((d) => d.state !== 'progressing');
+  const targetDir = libraries.includes(currentLibraryPath) ? currentLibraryPath : libraries[0];
+  const iconBtn = 'rounded-lg p-2 text-neutral-500 transition-colors hover:bg-black/5 hover:text-neutral-800 dark:text-neutral-300 dark:hover:bg-white/10 dark:hover:text-white';
+
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="font-serif text-[26px] font-bold leading-tight">Downloads</h1>
+          <p className="mt-0.5 text-[13px] text-neutral-500 dark:text-neutral-400">
+            {`Files downloaded from Discover save into your current library folder${targetDir ? ` (${targetDir})` : ''} and appear in your library automatically.`}
+          </p>
+        </div>
+        {hasFinished && (
+          <button
+            onClick={() => void api?.clearFinishedDownloads().then((d) => setDownloads(d)).catch(() => undefined)}
+            className="rounded-lg border border-black/10 bg-white px-3 py-1.5 text-[13px] hover:bg-black/5 dark:border-white/10 dark:bg-[#1d1f24] dark:hover:bg-white/10"
+          >
+            Clear finished
+          </button>
+        )}
+      </div>
+
+      {downloads.length === 0 ? (
+        <div className="mt-10 flex flex-col items-center gap-2 text-center">
+          <Download className="h-8 w-8 text-neutral-300 dark:text-neutral-600" strokeWidth={1.4} />
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">No downloads yet. Books you download in Discover will show up here.</p>
+        </div>
+      ) : (
+        <ul className="mt-5 space-y-2">
+          {downloads.map((d) => {
+            const pct = d.state === 'completed' ? 100 : d.totalBytes > 0 ? Math.min(99, Math.round((d.receivedBytes / d.totalBytes) * 100)) : null;
+            return (
+              <li key={d.id} className="flex items-center gap-3 rounded-xl border border-black/[0.06] bg-white px-4 py-3 shadow-sm dark:border-white/[0.07] dark:bg-[#1d1f24]">
+                <FileText className={`h-5 w-5 shrink-0 ${d.state === 'completed' ? 'text-[#067647]' : d.state === 'progressing' ? 'text-accent' : 'text-neutral-400'}`} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium" title={d.path || d.filename}>{d.filename}</p>
+                  {d.state === 'progressing' ? (
+                    <div className="mt-1.5">
+                      <div className="h-1.5 overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/10">
+                        <div className="h-full rounded-full bg-accent transition-all" style={{ width: `${pct ?? 8}%` }} />
+                      </div>
+                      <p className="mt-1 text-[11px] text-neutral-400">
+                        {pct !== null ? `${pct}% · ` : ''}{formatFileSize(d.receivedBytes)}{d.totalBytes > 0 ? ` of ${formatFileSize(d.totalBytes)}` : ''} downloaded
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="mt-0.5 truncate text-[11px] text-neutral-400">
+                      {d.state === 'completed' ? `Saved · ${formatFileSize(d.receivedBytes)} · ${formatRelativeTime(d.startedAt)}`
+                        : d.state === 'cancelled' ? 'Cancelled' : 'Interrupted — try downloading again'}
+                      {d.path ? ` · ${d.path}` : ''}
+                    </p>
+                  )}
+                </div>
+                {d.state === 'completed' && (
+                  <>
+                    <button className={iconBtn} title="Open file" aria-label="Open file" onClick={() => void api?.openDownload(d.id).catch(() => undefined)}>
+                      <ExternalLink className="h-4 w-4" />
+                    </button>
+                    <button className={iconBtn} title="Reveal in folder" aria-label="Reveal in folder" onClick={() => void api?.revealDownload(d.id).catch(() => undefined)}>
+                      <FolderOpen className="h-4 w-4" />
+                    </button>
+                  </>
+                )}
+                {d.state === 'progressing' && (
+                  <button className={iconBtn} title="Cancel download" aria-label="Cancel download" onClick={() => void api?.cancelDownload(d.id).catch(() => undefined)}>
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export function LibraryShell() {
   const documents = useLibraryStore((s) => s.documents);
@@ -1190,6 +1447,9 @@ export function LibraryShell() {
   const rescan = useLibraryStore((s) => s.rescan);
   const selectFolder = useLibraryStore((s) => s.selectFolder);
   const patchDocument = useLibraryStore((s) => s.patchDocument);
+  const updateSettings = useLibraryStore((s) => s.updateSettings);
+  const currentLibraryPath = useLibraryStore((s) => s.settings.currentLibraryPath);
+  const downloads = useLibraryStore((s) => s.downloads);
 
   const filtered = useFilteredDocuments();
   const [menu, setMenu] = useState<MenuState | null>(null);
@@ -1281,6 +1541,8 @@ export function LibraryShell() {
           <NavItem icon={<Clock className="h-4 w-4" />} label="Recently Opened" active={view === 'recent-opened'} onClick={() => setView('recent-opened')} collapsed={sidebarCollapsed} />
           <NavItem icon={<CheckCircle2 className="h-4 w-4" />} label="Completed" count={visible.filter((d) => d.progress >= 0.99).length} active={view === 'completed'} onClick={() => setView('completed')} collapsed={sidebarCollapsed} />
           <NavItem icon={<Star className="h-4 w-4" />} label="Favorites" count={visible.filter((d) => d.favorite).length} active={view === 'favorites'} onClick={() => setView('favorites')} collapsed={sidebarCollapsed} />
+          <NavItem icon={<Compass className="h-4 w-4" />} label="Discover" active={view === 'discover'} onClick={() => setView('discover')} collapsed={sidebarCollapsed} />
+          <NavItem icon={<Download className="h-4 w-4" />} label="Downloads" count={downloads.filter((d) => d.state === 'progressing').length || undefined} active={view === 'downloads'} onClick={() => setView('downloads')} collapsed={sidebarCollapsed} />
 
           {sidebarCollapsed ? (
             <div className="mx-2 my-3 border-t border-black/[0.08] dark:border-white/[0.08]" />
@@ -1333,14 +1595,16 @@ export function LibraryShell() {
                   key={lib}
                   className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
                   title={lib}
-                  onClick={() => { setVaultMenuOpen(false); void window.api?.revealFolder(lib).catch(() => undefined); }}
+                  onClick={() => { setVaultMenuOpen(false); void updateSettings({ currentLibraryPath: lib }); void window.api?.revealFolder(lib).catch(() => undefined); }}
                 >
                   <FolderOpen className="h-4 w-4 shrink-0 text-neutral-500" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium text-neutral-800 dark:text-neutral-100">{libraryDisplayName(lib)}</span>
                     <span className="block truncate text-[11px] text-neutral-400">{lib}</span>
                   </span>
-                  <Check className="h-4 w-4 shrink-0 text-accent" />
+                  {(currentLibraryPath === lib || (!currentLibraryPath && libraries[0] === lib)) && (
+                    <Check className="h-4 w-4 shrink-0 text-accent" />
+                  )}
                 </button>
               ))}
               {libraries.length === 0 && (
@@ -1389,6 +1653,7 @@ export function LibraryShell() {
 
       {/* Main column */}
       <main className="flex min-w-0 flex-1 flex-col">
+        {view !== 'discover' && view !== 'downloads' && (
         <header className="flex flex-wrap items-center gap-2 border-b border-black/[0.07] px-5 py-3 dark:border-white/[0.07]">
           <div className="relative min-w-[220px] flex-1 max-w-md">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
@@ -1442,7 +1707,13 @@ export function LibraryShell() {
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Rescan
           </button>
         </header>
+        )}
 
+        {view === 'discover' ? (
+          <DiscoverView />
+        ) : view === 'downloads' ? (
+          <DownloadsView />
+        ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
           <h1 className="font-serif text-[26px] font-bold leading-tight">{heading}</h1>
           <p className="mb-4 mt-0.5 text-[13px] text-neutral-500 dark:text-neutral-400">
@@ -1495,6 +1766,7 @@ export function LibraryShell() {
             </div>
           )}
         </div>
+        )}
       </main>
 
       {/* Context menu */}

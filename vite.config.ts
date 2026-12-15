@@ -9,6 +9,9 @@ export default defineConfig({
     alias: {
       '@shared': resolve(__dirname, 'shared'),
       '@': resolve(__dirname, 'src'),
+      // word-extractor (legacy .doc) uses Node's stream/Buffer APIs.
+      stream: resolve(__dirname, 'node_modules/stream-browserify/index.js'),
+      buffer: resolve(__dirname, 'node_modules/buffer/index.js'),
     },
   },
   build: {

@@ -9,7 +9,7 @@ import type {
 import { DEFAULT_SETTINGS } from '../shared/types.js';
 
 interface DocRow {
-  id: string; library_id: number; path: string; filename: string;
+  id: string; library_id: number; path: string; filename: string; format: string;
   title: string | null; author: string | null; subject: string | null;
   pages: number | null; file_size: number; mtime_ms: number;
   creation_date: string | null; added_at: number; last_opened_at: number | null;
@@ -43,6 +43,7 @@ export class PdfDatabase {
         library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
         path TEXT NOT NULL UNIQUE,
         filename TEXT NOT NULL,
+        format TEXT NOT NULL DEFAULT 'pdf',
         title TEXT, author TEXT, subject TEXT, pages INTEGER,
         file_size INTEGER NOT NULL DEFAULT 0, mtime_ms INTEGER NOT NULL DEFAULT 0,
         creation_date TEXT, added_at INTEGER NOT NULL, last_opened_at INTEGER,
@@ -91,6 +92,10 @@ export class PdfDatabase {
     const collectionCols = this.db.prepare("PRAGMA table_info(collections)").all() as { name: string }[];
     if (!collectionCols.some((c) => c.name === 'icon')) {
       this.db.exec("ALTER TABLE collections ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder'");
+    }
+    const docCols = this.db.prepare("PRAGMA table_info(documents)").all() as { name: string }[];
+    if (!docCols.some((c) => c.name === 'format')) {
+      this.db.exec("ALTER TABLE documents ADD COLUMN format TEXT NOT NULL DEFAULT 'pdf'");
     }
   }
 
@@ -144,27 +149,27 @@ export class PdfDatabase {
     ).all() as DocRow[];
     return rows;
   }
-  upsertDiscovered(libraryId: number, filePath: string, fileSize: number, mtimeMs: number): void {
+  upsertDiscovered(libraryId: number, filePath: string, fileSize: number, mtimeMs: number, format = 'pdf'): void {
     const existing = this.getDocument(filePath);
     const now = Date.now();
     if (!existing) {
       this.db.prepare(
-        `INSERT INTO documents (id, library_id, path, filename, file_size, mtime_ms, added_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      ).run(stableId(filePath), libraryId, filePath, basename(filePath), fileSize, Math.round(mtimeMs), now);
+        `INSERT INTO documents (id, library_id, path, filename, format, file_size, mtime_ms, added_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(stableId(filePath), libraryId, filePath, basename(filePath), format, fileSize, Math.round(mtimeMs), now);
     } else if (existing.file_size !== fileSize || existing.mtime_ms !== Math.round(mtimeMs) || existing.missing) {
       const changed = existing.file_size !== fileSize;
       this.db.prepare(
-        `UPDATE documents SET library_id=?, filename=?, file_size=?, mtime_ms=?, missing=0${changed ? ', metadata_extracted=0, thumbnail=NULL, error=NULL' : ''} WHERE path=?`,
-      ).run(libraryId, basename(filePath), fileSize, Math.round(mtimeMs), filePath);
+        `UPDATE documents SET library_id=?, filename=?, format=?, file_size=?, mtime_ms=?, missing=0${changed ? ', metadata_extracted=0, thumbnail=NULL, error=NULL' : ''} WHERE path=?`,
+      ).run(libraryId, basename(filePath), format, fileSize, Math.round(mtimeMs), filePath);
     }
   }
   /** Handle a rename: keep the same row (progress, favorites, bookmarks) under a new path. */
-  applyRename(oldPath: string, newPath: string, libraryId: number, fileSize: number, mtimeMs: number): boolean {
+  applyRename(oldPath: string, newPath: string, libraryId: number, fileSize: number, mtimeMs: number, format = 'pdf'): boolean {
     const row = this.getDocument(oldPath);
     if (!row) return false;
-    this.db.prepare('UPDATE documents SET path=?, filename=?, library_id=?, file_size=?, mtime_ms=?, missing=0 WHERE id=?')
-      .run(newPath, basename(newPath), libraryId, fileSize, Math.round(mtimeMs), row.id);
+    this.db.prepare('UPDATE documents SET path=?, filename=?, format=?, library_id=?, file_size=?, mtime_ms=?, missing=0 WHERE id=?')
+      .run(newPath, basename(newPath), format, libraryId, fileSize, Math.round(mtimeMs), row.id);
     return true;
   }
   markMissing(id: string): void {
@@ -326,7 +331,7 @@ export class PdfDatabase {
       byDoc.set(m.document_id, arr);
     }
     const documents: PdfDocumentRecord[] = docs.map((d) => ({
-      id: d.id, libraryId: d.library_id, path: d.path, filename: d.filename,
+      id: d.id, libraryId: d.library_id, path: d.path, filename: d.filename, format: d.format || 'pdf',
       title: d.title, author: d.author, subject: d.subject, pages: d.pages,
       fileSize: d.file_size, mtimeMs: d.mtime_ms, creationDate: d.creation_date,
       addedAt: d.added_at, lastOpenedAt: d.last_opened_at, lastPage: d.last_page,

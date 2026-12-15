@@ -1,10 +1,10 @@
 import { create } from 'zustand';
-import type { AppSettings, Collection, LibraryState, PdfDocumentRecord } from '@shared/types';
+import type { AppSettings, Collection, DownloadRecord, LibraryState, PdfDocumentRecord } from '@shared/types';
 import { DEFAULT_SETTINGS } from '@shared/types';
 import { extractMetadataAndThumbnail, pdfUrlForPath } from './lib/pdf';
 
 export type NavView =
-  | 'all' | 'reading' | 'recent-added' | 'recent-opened' | 'completed' | 'favorites'
+  | 'all' | 'reading' | 'recent-added' | 'recent-opened' | 'completed' | 'favorites' | 'discover' | 'downloads'
   | `collection:${number}`;
 
 export type SortKey = 'title' | 'author' | 'added' | 'opened' | 'pages' | 'size';
@@ -20,6 +20,7 @@ interface LibraryStore {
   collections: Collection[];
   settings: AppSettings;
   excludedCount: number;
+  downloads: DownloadRecord[];
   stats: LibraryState['stats'];
 
   view: NavView;
@@ -37,6 +38,7 @@ interface LibraryStore {
   openDocument: (id: string | null) => void;
 
   applyState: (s: LibraryState) => void;
+  setDownloads: (downloads: DownloadRecord[]) => void;
   load: () => Promise<void>;
   selectFolder: () => Promise<void>;
   rescan: () => Promise<void>;
@@ -67,6 +69,7 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
   collections: [],
   settings: DEFAULT_SETTINGS,
   excludedCount: 0,
+  downloads: [],
   stats: { documentCount: 0, totalSize: 0, readingCount: 0, completedCount: 0 },
 
   view: 'all',
@@ -82,6 +85,8 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
   setStatusFilter: (statusFilter) => set({ statusFilter }),
   setDisplayMode: (displayMode) => set({ displayMode }),
   openDocument: (openDocumentId) => set({ openDocumentId }),
+
+  setDownloads: (downloads) => set({ downloads }),
 
   applyState: (s) => {
     set({
@@ -103,6 +108,8 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
       const state = await api.getState();
       get().applyState(state);
       api.onLibraryChanged((s) => get().applyState(s));
+      void api.listDownloads().then((d) => set({ downloads: d })).catch(() => undefined);
+      api.onDownloadsChanged((d) => set({ downloads: d }));
     } catch (e) {
       set({ error: e instanceof Error ? e.message : 'Failed to load library.' });
     } finally {
@@ -186,7 +193,16 @@ async function pumpExtraction(
         if (!current || (current.metadataExtracted && !current.error)) continue;
         try {
           const wantThumb = get().settings.showThumbnails;
-          const { meta, thumbnail } = await extractMetadataAndThumbnail(pdfUrlForPath(current.path), wantThumb);
+          const url = pdfUrlForPath(current.path);
+          let result;
+          if ((current.format || 'pdf') === 'pdf') {
+            result = await extractMetadataAndThumbnail(url, wantThumb);
+          } else {
+            const buffer = await (await fetch(url)).arrayBuffer();
+            const { extractNonPdfMetadata } = await import('./lib/formats');
+            result = await extractNonPdfMetadata(buffer, current.format);
+          }
+          const { meta, thumbnail } = result;
           await api.updateMetadata(current.id, meta, thumbnail, null);
           set({
             documents: get().documents.map((d) => (d.id === current.id ? {

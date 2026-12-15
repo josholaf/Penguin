@@ -3,6 +3,8 @@ export interface PdfDocumentRecord {
   libraryId: number;
   path: string;
   filename: string;
+  /** Lowercase extension without dot: 'pdf' | 'epub' | 'mobi' | 'azw3' | 'docx' | 'doc' | 'pptx' | 'txt' | 'html' | 'fb2' */
+  format: string;
   title: string | null;
   author: string | null;
   subject: string | null;
@@ -88,6 +90,8 @@ export interface AppSettings {
   defaultZoomMode: ZoomMode;
   defaultZoomScale: number; // used when zoomMode = custom, 1 = 100%
   showThumbnails: boolean;
+  /** Folder Discover downloads save into ('' = first library folder). */
+  currentLibraryPath: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -99,7 +103,20 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultZoomMode: 'fit-width',
   defaultZoomScale: 1,
   showThumbnails: true,
+  currentLibraryPath: '',
 };
+
+/** One Discover download tracked by the main process. */
+export interface DownloadRecord {
+  id: string;
+  filename: string;
+  path: string;
+  url: string;
+  state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
+  receivedBytes: number;
+  totalBytes: number;
+  startedAt: number;
+}
 
 export interface LibraryState {
   libraries: string[];
@@ -124,6 +141,15 @@ export interface PdfApi {
   rescan: () => Promise<LibraryState>;
   removeLibrary: (path: string) => Promise<LibraryState>;
   revealFolder: (path: string) => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+  /** Tauri-only Discover browser controls (Electron embeds a <webview> instead). */
+  discoverShow?: (rect: { x: number; y: number; width: number; height: number }) => Promise<void>;
+  discoverHide?: () => Promise<void>;
+  discoverNavigate?: (url: string) => Promise<void>;
+  discoverBack?: () => Promise<void>;
+  discoverForward?: () => Promise<void>;
+  discoverReload?: () => Promise<void>;
+  onDiscoverState?: (cb: (e: { url: string; loading: boolean }) => void) => () => void;
   updateMetadata: (id: string, meta: ExtractedMetadata, thumbnail: string | null, error: string | null) => Promise<void>;
   setProgress: (id: string, page: number, progress: number) => Promise<void>;
   touchOpened: (id: string) => Promise<PdfDocumentRecord | null>;
@@ -158,6 +184,12 @@ export interface PdfApi {
   onTtsDownloadProgress: (cb: (info: { voiceId: string; received: number; total: number }) => void) => () => void;
   restoreExcluded: () => Promise<LibraryState>;
   onLibraryChanged: (cb: (state: LibraryState) => void) => () => void;
+  listDownloads: () => Promise<DownloadRecord[]>;
+  cancelDownload: (id: string) => Promise<void>;
+  revealDownload: (id: string) => Promise<void>;
+  openDownload: (id: string) => Promise<void>;
+  clearFinishedDownloads: () => Promise<DownloadRecord[]>;
+  onDownloadsChanged: (cb: (downloads: DownloadRecord[]) => void) => () => void;
   platform: string;
   isElectron: boolean;
 }

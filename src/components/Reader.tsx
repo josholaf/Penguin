@@ -10,6 +10,7 @@ import type {
 import { useLibraryStore } from '../store';
 import { audioCacheUrl, displayTitle, viewerBaseUrl, viewerPdfUrl } from '../lib/pdf';
 import { MenuSelect } from './MenuSelect';
+import { ReflowReader } from './ReflowReader';
 
 interface OutlineEntry { title: string; page: number | null; depth: number }
 
@@ -20,7 +21,7 @@ interface OutlineEntry { title: string; page: number | null; depth: number }
  * and Free Text tools); Penguin only persists their serialized form, relays
  * page changes/outline/page text, and adds bookmarks + Piper narration.
  */
-export function Reader({ documentId }: { documentId: string }) {
+function FirefoxReader({ documentId }: { documentId: string }) {
   const doc = useLibraryStore((s) => s.documents.find((d) => d.id === documentId));
   const openDocument = useLibraryStore((s) => s.openDocument);
   const patchDocument = useLibraryStore((s) => s.patchDocument);
@@ -601,4 +602,13 @@ export function Reader({ documentId }: { documentId: string }) {
 
     </div>
   );
+}
+
+/** Routes PDF files to the Mozilla viewer and everything else to the reflowable reader. */
+export function Reader({ documentId }: { documentId: string }) {
+  const format = useLibraryStore((s) => s.documents.find((d) => d.id === documentId)?.format || 'pdf');
+  if ((format || 'pdf') !== 'pdf') {
+    return <ReflowReader documentId={documentId} />;
+  }
+  return <FirefoxReader documentId={documentId} />;
 }

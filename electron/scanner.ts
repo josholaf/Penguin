@@ -1,11 +1,22 @@
 import { readdir, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import type { PdfDatabase } from './db.js';
 
 export interface DiscoveredPdf {
   path: string;
   fileSize: number;
   mtimeMs: number;
+  format: string;
+}
+
+/** Book/document formats the library indexes (extension without the dot). */
+export const SUPPORTED_FORMATS = new Set([
+  'pdf', 'epub', 'docx', 'doc', 'pptx', 'mobi', 'azw3', 'txt', 'html', 'htm', 'fb2',
+]);
+
+export function formatForPath(p: string): string {
+  const ext = extname(p).slice(1).toLowerCase();
+  return SUPPORTED_FORMATS.has(ext) ? ext : 'pdf';
 }
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '$RECYCLE.BIN', 'System Volume Information']);
@@ -25,10 +36,10 @@ export async function walkPdfFiles(root: string): Promise<DiscoveredPdf[]> {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
         if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith('.')) stack.push(full);
-      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.pdf')) {
+      } else if (entry.isFile() && SUPPORTED_FORMATS.has(extname(entry.name).slice(1).toLowerCase())) {
         try {
           const s = await stat(full);
-          out.push({ path: full, fileSize: s.size, mtimeMs: s.mtimeMs });
+          out.push({ path: full, fileSize: s.size, mtimeMs: s.mtimeMs, format: formatForPath(full) });
         } catch {
           /* file vanished mid-scan */
         }
@@ -60,7 +71,7 @@ export async function scanLibrary(db: PdfDatabase, libraryPath: string): Promise
       fresh.push(f);
     } else {
       if (existing.removed) db.restoreRemovedByPath(f.path);
-      db.upsertDiscovered(libraryId, f.path, f.fileSize, f.mtimeMs);
+      db.upsertDiscovered(libraryId, f.path, f.fileSize, f.mtimeMs, f.format);
     }
   }
 
@@ -83,12 +94,12 @@ export async function scanLibrary(db: PdfDatabase, libraryPath: string): Promise
       const f = candidates[0];
       consumed.add(f.path);
       seen.add(f.path);
-      db.applyRename(doc.path, f.path, libraryId, f.fileSize, f.mtimeMs);
+      db.applyRename(doc.path, f.path, libraryId, f.fileSize, f.mtimeMs, f.format);
     }
   }
 
   for (const f of fresh) {
-    if (!consumed.has(f.path)) db.upsertDiscovered(libraryId, f.path, f.fileSize, f.mtimeMs);
+    if (!consumed.has(f.path)) db.upsertDiscovered(libraryId, f.path, f.fileSize, f.mtimeMs, f.format);
   }
 
   // Anything in this library that was not seen is now missing.

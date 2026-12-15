@@ -6,6 +6,7 @@ const api = {
   rescan: () => ipcRenderer.invoke('library:rescan'),
   removeLibrary: (path: string) => ipcRenderer.invoke('library:remove', path),
   revealFolder: (path: string) => ipcRenderer.invoke('library:revealFolder', path),
+  openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   restoreExcluded: () => ipcRenderer.invoke('library:restoreExcluded'),
   updateMetadata: (id: string, meta: unknown, thumbnail: string | null, error: string | null) =>
     ipcRenderer.invoke('docs:updateMetadata', id, meta, thumbnail, error),
@@ -47,6 +48,16 @@ const api = {
     const listener = (_event: Electron.IpcRendererEvent, state: any) => cb(state);
     ipcRenderer.on('library:changed', listener);
     return () => ipcRenderer.removeListener('library:changed', listener);
+  },
+  listDownloads: () => ipcRenderer.invoke('downloads:list'),
+  cancelDownload: (id: string) => ipcRenderer.invoke('downloads:cancel', id),
+  revealDownload: (id: string) => ipcRenderer.invoke('downloads:reveal', id),
+  openDownload: (id: string) => ipcRenderer.invoke('downloads:open', id),
+  clearFinishedDownloads: () => ipcRenderer.invoke('downloads:clearFinished'),
+  onDownloadsChanged: (cb: (downloads: any) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, downloads: any) => cb(downloads);
+    ipcRenderer.on('downloads:changed', listener);
+    return () => ipcRenderer.removeListener('downloads:changed', listener);
   },
   platform: process.platform,
   isElectron: true,

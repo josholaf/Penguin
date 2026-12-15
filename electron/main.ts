@@ -1,5 +1,6 @@
 import {
-  app, BrowserWindow, dialog, ipcMain, net, protocol, shell,
+  app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell,
+  type DownloadItem,
 } from 'electron';
 import { copyFileSync, existsSync, mkdirSync, watch, type FSWatcher } from 'node:fs';
 import { copyFile, mkdir, rename } from 'node:fs/promises';
@@ -8,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PdfDatabase } from './db.js';
 import { scanLibrary } from './scanner.js';
 import { deleteTtsVoice, downloadTtsVoice, listTtsVoices, synthesizeSpeech, ttsCacheDir } from './tts.js';
-import type { AppSettings, ExtractedMetadata, LibraryState } from '../shared/types.js';
+import type { AppSettings, DownloadRecord, ExtractedMetadata, LibraryState } from '../shared/types.js';
 
 app.setName('Penguin');
 
@@ -74,11 +75,11 @@ function assertString(value: unknown, field: string, max = 500): string {
   return s;
 }
 
-function docPathOrThrow(id: unknown): { id: string; path: string } {
+function docPathOrThrow(id: unknown): { id: string; path: string; format: string } {
   const docId = assertString(id, 'document id', 100);
   const row = db.getDocument(docId);
   if (!row) throw new Error('Document not found.');
-  return { id: row.id, path: assertInsideLibrary(row.path) };
+  return { id: row.id, path: assertInsideLibrary(row.path), format: row.format || 'pdf' };
 }
 
 async function scanAllLibraries(): Promise<LibraryState> {
@@ -93,6 +94,32 @@ function broadcastState(state?: LibraryState): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send('library:changed', payload);
   }
+}
+
+// ---- Discover downloads tracking ----
+interface TrackedDownload { record: DownloadRecord; item: DownloadItem; lastSent: number }
+const downloads = new Map<string, TrackedDownload>();
+let downloadSeq = 0;
+
+function listDownloads(): DownloadRecord[] {
+  return [...downloads.values()]
+    .map((t) => ({ ...t.record }))
+    .sort((a, b) => b.startedAt - a.startedAt);
+}
+
+function broadcastDownloads(): void {
+  const payload = listDownloads();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('downloads:changed', payload);
+  }
+}
+
+/** Folder Discover downloads save into: the current library folder, else the first. */
+function downloadTargetDir(): string | null {
+  const libs = db.listLibraries();
+  if (!libs.length) return null;
+  const current = db.getSettings().currentLibraryPath;
+  return libs.find((l) => l.path === current)?.path ?? (libs[0]?.path as string);
 }
 
 function scheduleScan(libraryPath: string): void {
@@ -255,6 +282,15 @@ function registerIpc(): void {
     return state;
   });
 
+  ipcMain.handle('shell:openExternal', async (_e, u: unknown) => {
+    const url = assertString(u, 'url', 2000);
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Only http(s) links can be opened externally.');
+    }
+    await shell.openExternal(url);
+  });
+
   ipcMain.handle('library:revealFolder', async (_e, p: unknown) => {
     const folder = assertInsideLibrary(assertString(p, 'folder', 1000));
     await shell.openPath(folder);
@@ -299,12 +335,13 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('docs:renameFile', async (_e, id: unknown, newFilenameRaw: unknown) => {
-    const { id: docId, path: oldPath } = docPathOrThrow(id);
+    const { id: docId, path: oldPath, format } = docPathOrThrow(id);
     const newFilename = assertString(newFilenameRaw, 'filename', 255)
       .replace(/[<>:"/\\|?*]/g, '')
       .trim();
     if (!newFilename) throw new Error('Filename cannot be empty.');
-    const withExt = newFilename.toLowerCase().endsWith('.pdf') ? newFilename : `${newFilename}.pdf`;
+    const hasKnownExt = /\.(pdf|epub|docx|doc|pptx|mobi|azw3|txt|html?|fb2)$/i.test(newFilename);
+    const withExt = hasKnownExt ? newFilename : `${newFilename}.${format}`;
     const dest = join(dirname(oldPath), withExt);
     if (resolve(dest).toLowerCase() !== resolve(oldPath).toLowerCase()) {
       await rename(oldPath, dest);
@@ -450,9 +487,36 @@ function registerIpc(): void {
       allowed.defaultZoomScale = Math.max(0.25, Math.min(4, p.defaultZoomScale));
     }
     if (typeof p.showThumbnails === 'boolean') allowed.showThumbnails = p.showThumbnails;
+    if (typeof p.currentLibraryPath === 'string' && p.currentLibraryPath.length <= 1000) {
+      const libs = db.listLibraries().map((l) => l.path);
+      if (p.currentLibraryPath === '' || libs.includes(p.currentLibraryPath)) {
+        allowed.currentLibraryPath = p.currentLibraryPath;
+      }
+    }
     const settings = db.updateSettings(allowed);
     broadcastState();
     return settings;
+  });
+
+  ipcMain.handle('downloads:list', async () => listDownloads());
+  ipcMain.handle('downloads:cancel', async (_e, id: unknown) => {
+    const tracked = downloads.get(assertString(id, 'download id', 100));
+    try { tracked?.item.cancel(); } catch { /* already finished */ }
+  });
+  ipcMain.handle('downloads:reveal', async (_e, id: unknown) => {
+    const tracked = downloads.get(assertString(id, 'download id', 100));
+    if (tracked) shell.showItemInFolder(tracked.record.path);
+  });
+  ipcMain.handle('downloads:open', async (_e, id: unknown) => {
+    const tracked = downloads.get(assertString(id, 'download id', 100));
+    if (tracked) await shell.openPath(tracked.record.path);
+  });
+  ipcMain.handle('downloads:clearFinished', async () => {
+    for (const [id, tracked] of downloads) {
+      if (tracked.record.state !== 'progressing') downloads.delete(id);
+    }
+    broadcastDownloads();
+    return listDownloads();
   });
 }
 
@@ -486,7 +550,16 @@ async function createWindow(): Promise<void> {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
+      webviewTag: true,
     },
+  });
+
+  // Harden Discover webview guests: never inherit the app preload/privileges.
+  mainWindow.webContents.on('will-attach-webview', (_event, webPreferences) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
   });
 
   mainWindow.once('ready-to-show', () => mainWindow?.show());
@@ -515,6 +588,55 @@ if (!gotLock) {
     db = new PdfDatabase(join(app.getPath('userData'), 'pdf-library.sqlite'));
     registerProtocols();
     registerIpc();
+
+    // Discover webview: downloads go to the current library folder, tracked for the Downloads view, then rescan.
+    session.fromPartition('persist:discover').on('will-download', (_event, item) => {
+      const dir = downloadTargetDir();
+      const safe = item.getFilename().replace(/[<>:"/\\|?*]/g, '_').trim() || 'book.pdf';
+      if (dir) item.setSavePath(join(dir, safe));
+      const record: DownloadRecord = {
+        id: `${Date.now()}-${++downloadSeq}`,
+        filename: safe,
+        path: item.getSavePath(),
+        url: item.getURL(),
+        state: 'progressing',
+        receivedBytes: 0,
+        totalBytes: item.getTotalBytes(),
+        startedAt: Date.now(),
+      };
+      const tracked: TrackedDownload = { record, item, lastSent: 0 };
+      downloads.set(record.id, tracked);
+      broadcastDownloads();
+      item.on('updated', (_e, state) => {
+        record.receivedBytes = item.getReceivedBytes();
+        record.totalBytes = item.getTotalBytes();
+        if (state === 'progressing') {
+          const now = Date.now();
+          if (now - tracked.lastSent > 200) {
+            tracked.lastSent = now;
+            broadcastDownloads();
+          }
+        }
+      });
+      item.on('done', (_e, state) => {
+        record.state = state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'interrupted';
+        record.receivedBytes = item.getReceivedBytes();
+        record.totalBytes = item.getTotalBytes();
+        record.path = item.getSavePath();
+        broadcastDownloads();
+        if (state === 'completed' && dir) {
+          void scanLibrary(db, dir).then(() => broadcastState()).catch(() => undefined);
+        }
+      });
+    });
+    app.on('web-contents-created', (_e, contents) => {
+      if (contents.getType() === 'webview') {
+        contents.setWindowOpenHandler(({ url }) => {
+          void contents.loadURL(url).catch(() => undefined);
+          return { action: 'deny' };
+        });
+      }
+    });
 
     if (await runSmokeTest()) {
       app.quit();
