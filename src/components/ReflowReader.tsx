@@ -417,10 +417,10 @@ export function ReflowReader({ documentId }: { documentId: string }) {
               </div>
             </div>
           )}
-          <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-auto">
-            <article className="mx-auto my-4 w-[min(820px,calc(100%-2rem))] rounded-md bg-[#fbfaf7] px-7 py-9 shadow-[0_2px_16px_rgba(0,0,0,0.18)] sm:px-10">
+          <div ref={scrollRef} onScroll={onScroll} className="doc-frame-scroll h-full overflow-auto">
+            <div className="doc-frame">
               <div ref={contentRef} className="reflow-content" style={{ fontSize }} />
-            </article>
+            </div>
           </div>
           {!loading && !loadError && (
             <div className="pointer-events-none absolute bottom-3 right-4 rounded-full bg-black/55 px-2.5 py-1 text-[11px] tabular-nums text-white backdrop-blur">{currentPct}% read</div>

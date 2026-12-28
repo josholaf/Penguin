@@ -198,9 +198,21 @@ async function pumpExtraction(
           if ((current.format || 'pdf') === 'pdf') {
             result = await extractMetadataAndThumbnail(url, wantThumb);
           } else {
-            const buffer = await (await fetch(url)).arrayBuffer();
-            const { extractNonPdfMetadata } = await import('./lib/formats');
-            result = await extractNonPdfMetadata(buffer, current.format);
+            const { isFoliateFormat } = await import('./lib/foliateBook');
+            if (isFoliateFormat(current.format)) {
+              const blob = await (await fetch(url)).blob();
+              const file = new File([blob], current.filename, { type: blob.type });
+              const { extractFoliateMetadata } = await import('./lib/foliateBook');
+              const info = await extractFoliateMetadata(file);
+              result = {
+                meta: { title: info.title, author: info.author, subject: null, pages: null, creationDate: null },
+                thumbnail: info.thumbnail,
+              };
+            } else {
+              const buffer = await (await fetch(url)).arrayBuffer();
+              const { extractNonPdfMetadata } = await import('./lib/formats');
+              result = await extractNonPdfMetadata(buffer, current.format);
+            }
           }
           const { meta, thumbnail } = result;
           await api.updateMetadata(current.id, meta, thumbnail, null);

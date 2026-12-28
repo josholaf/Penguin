@@ -147,3 +147,19 @@ body {
 .reflow-content section { scroll-margin-top: 16px; }
 .reflow-hit { background: rgba(250, 204, 21, 0.55); color: inherit; border-radius: 2px; padding: 0 1px; }
 .reflow-hit-active { background: rgba(249, 115, 22, 0.65) !important; }
+
+/* Full-screen document frame (DOCX/DOC/TXT/HTML/PPTX): the page surface
+   fills the window edge-to-edge like a browser viewport; only the text
+   column is width-capped for a comfortable reading line. */
+.doc-frame-scroll { background: #fbfaf7; }
+.dark .doc-frame-scroll { background: #1d1f24; }
+.doc-frame {
+  min-height: 100%;
+  padding: clamp(20px, 4vh, 44px) clamp(20px, 6vw, 96px) clamp(40px, 8vh, 80px);
+}
+.doc-frame .reflow-content { max-width: 860px; margin: 0 auto; }
+.dark .doc-frame .reflow-content { color: #e8e6e1; }
+.dark .doc-frame .reflow-content blockquote { border-left-color: rgba(255,255,255,0.25); color: #c8c4bb; }
+.dark .doc-frame .reflow-content th,
+.dark .doc-frame .reflow-content td { border-color: rgba(255,255,255,0.22); }
+.dark .doc-frame .reflow-content a { color: #7db4ff; }

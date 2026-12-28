@@ -11,6 +11,8 @@ import { useLibraryStore } from '../store';
 import { audioCacheUrl, displayTitle, viewerBaseUrl, viewerPdfUrl } from '../lib/pdf';
 import { MenuSelect } from './MenuSelect';
 import { ReflowReader } from './ReflowReader';
+import { EbookReader } from './EbookReader';
+import { isFoliateFormat } from '../lib/foliateBook';
 
 interface OutlineEntry { title: string; page: number | null; depth: number }
 
@@ -604,9 +606,12 @@ function FirefoxReader({ documentId }: { documentId: string }) {
   );
 }
 
-/** Routes PDF files to the Mozilla viewer and everything else to the reflowable reader. */
+/** Routes PDF to the Mozilla viewer, ebook formats to foliate-js, and documents to the document reader. */
 export function Reader({ documentId }: { documentId: string }) {
   const format = useLibraryStore((s) => s.documents.find((d) => d.id === documentId)?.format || 'pdf');
+  if (isFoliateFormat(format)) {
+    return <EbookReader documentId={documentId} />;
+  }
   if ((format || 'pdf') !== 'pdf') {
     return <ReflowReader documentId={documentId} />;
   }
