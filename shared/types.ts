@@ -40,6 +40,8 @@ export interface Bookmark {
   documentId: string;
   page: number;
   label: string;
+  /** foliate CFI anchor for ebook bookmarks (null for PDF page bookmarks). */
+  cfi: string | null;
   createdAt: number;
 }
 
@@ -60,6 +62,8 @@ export interface Annotation {
   text: string;
   color: string;
   rects: AnnotationRect[];
+  /** foliate CFI range anchor for ebook annotations (null for PDF annotations). */
+  cfi: string | null;
   note: string;
   createdAt: number;
 }
@@ -164,12 +168,12 @@ export interface PdfApi {
   deleteCollection: (id: number) => Promise<LibraryState>;
   setCollectionMembership: (documentId: string, collectionId: number, assigned: boolean) => Promise<void>;
   listBookmarks: (documentId: string) => Promise<Bookmark[]>;
-  addBookmark: (documentId: string, page: number, label: string) => Promise<Bookmark>;
+  addBookmark: (documentId: string, page: number, label: string, cfi?: string | null) => Promise<Bookmark>;
   deleteBookmark: (id: number) => Promise<void>;
   listAnnotations: (documentId: string) => Promise<Annotation[]>;
   addAnnotation: (input: {
     documentId: string; page: number; type: AnnotationType; text: string; color: string;
-    rects: AnnotationRect[]; note: string;
+    rects: AnnotationRect[]; note: string; cfi?: string | null;
   }) => Promise<Annotation>;
   updateAnnotationNote: (id: number, note: string) => Promise<void>;
   deleteAnnotation: (id: number) => Promise<void>;

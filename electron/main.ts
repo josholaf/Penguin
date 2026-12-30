@@ -426,11 +426,12 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('bookmarks:list', async (_e, documentId: unknown) => db.listBookmarks(assertString(documentId, 'document id', 100)));
-  ipcMain.handle('bookmarks:add', async (_e, documentId: unknown, page: unknown, label: unknown) => {
+  ipcMain.handle('bookmarks:add', async (_e, documentId: unknown, page: unknown, label: unknown, cfi?: unknown) => {
     const docId = assertString(documentId, 'document id', 100);
     const pg = typeof page === 'number' && page > 0 ? Math.round(page) : 1;
     const lbl = assertString(label, 'label', 200) || `Page ${pg}`;
-    return db.addBookmark(docId, pg, lbl);
+    const cfiVal = typeof cfi === 'string' && cfi.length <= 5000 ? cfi : null;
+    return db.addBookmark(docId, pg, lbl, cfiVal);
   });
   ipcMain.handle('bookmarks:delete', async (_e, id: unknown) => {
     if (typeof id === 'number') db.deleteBookmark(id);
@@ -438,7 +439,7 @@ function registerIpc(): void {
 
   ipcMain.handle('annotations:list', async (_e, documentId: unknown) => db.listAnnotations(assertString(documentId, 'document id', 100)));
   ipcMain.handle('annotations:add', async (_e, input: unknown) => {
-    const a = (input ?? {}) as { documentId?: unknown; page?: unknown; type?: unknown; text?: unknown; color?: unknown; rects?: unknown; note?: unknown };
+    const a = (input ?? {}) as { documentId?: unknown; page?: unknown; type?: unknown; text?: unknown; color?: unknown; rects?: unknown; cfi?: unknown; note?: unknown };
     const docId = assertString(a.documentId, 'document id', 100);
     const page = typeof a.page === 'number' && a.page > 0 ? Math.round(a.page) : 1;
     const type = a.type === 'underline' || a.type === 'note' ? a.type : 'highlight';
@@ -452,7 +453,8 @@ function registerIpc(): void {
         })
       : [];
     const note = assertString(a.note ?? '', 'note', 5000);
-    return db.addAnnotation({ documentId: docId, page, type, text, color, rects, note });
+    const cfi = typeof a.cfi === 'string' && a.cfi.length <= 5000 ? a.cfi : null;
+    return db.addAnnotation({ documentId: docId, page, type, text, color, rects, cfi, note });
   });
   ipcMain.handle('annotations:updateNote', async (_e, id: unknown, note: unknown) => {
     if (typeof id === 'number') db.updateAnnotationNote(id, assertString(note ?? '', 'note', 5000));

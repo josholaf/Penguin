@@ -14,11 +14,39 @@ export const EBOOK_FORMATS = new Set([
   'epub', 'mobi', 'azw3', 'fb2', 'docx', 'doc', 'pptx', 'txt', 'html', 'htm',
 ]);
 
+export interface FoliateTocNode {
+  label: string;
+  href?: string;
+  subitems?: FoliateTocNode[] | null;
+  id?: number;
+}
+
 interface FoliateMetaValue {
   title?: unknown;
   author?: unknown;
   creator?: unknown;
   language?: unknown;
+  subtitle?: unknown;
+  publisher?: unknown;
+  published?: unknown;
+}
+
+function pickTextList(v: unknown): string[] {
+  if (v == null) return [];
+  if (typeof v === 'string') {
+    const t = v.trim();
+    return t ? [t.slice(0, 500)] : [];
+  }
+  if (Array.isArray(v)) return v.flatMap((item) => pickTextList(item));
+  if (typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    if (typeof o.name === 'string' && o.name.trim()) return [o.name.trim().slice(0, 500)];
+    for (const val of Object.values(o)) {
+      const picked = pickTextList(val);
+      if (picked.length) return picked;
+    }
+  }
+  return [];
 }
 
 function pickText(v: unknown): string | null {
@@ -50,6 +78,7 @@ function pickText(v: unknown): string | null {
 export async function foliateBookInfo(book: unknown): Promise<{
   title: string | null;
   author: string | null;
+  authors: string[];
   coverUrl: string | null;
 }> {
   const b = book as {
@@ -58,13 +87,73 @@ export async function foliateBookInfo(book: unknown): Promise<{
   } | null;
   const meta = b?.metadata ?? {};
   const title = pickText(meta.title);
-  const author = pickText(meta.author) ?? pickText(meta.creator);
+  const authors = [...pickTextList(meta.author), ...pickTextList(meta.creator)];
+  const author = authors[0] ?? null;
   let coverUrl: string | null = null;
   try {
     const blob = await b?.getCover?.();
     if (blob && blob.size > 0) coverUrl = URL.createObjectURL(blob);
   } catch { /* cover is optional */ }
-  return { title, author, coverUrl };
+  return { title, author, authors, coverUrl };
+}
+
+export interface FoliateLocation {
+  current: number;
+  next: number;
+  total: number;
+}
+
+/** Set `Loc. X of Y` text into a foliate paginator's exported foot parts. */
+export function setFoliateFooters(view: unknown, location: FoliateLocation | null): void {
+  setFoliateMarginals(view, location, null);
+}
+
+/**
+ * Fill the paginator's exported marginals: the current chapter label goes in
+ * the first head, `Loc. X of Y` in the last foot (right page in a spread).
+ * Marginals are recreated on every render, so callers re-apply on relocate.
+ */
+export function setFoliateMarginals(
+  view: unknown,
+  location: FoliateLocation | null,
+  chapterLabel: string | null,
+): void {
+  try {
+    const v = view as {
+      renderer?: { feet?: HTMLElement[] | null; heads?: HTMLElement[] | null };
+    } | null;
+    const feet = v?.renderer?.feet;
+    if (feet?.length) {
+      const text = location ? `Loc. ${location.current} of ${location.total}` : '';
+      const last = feet[feet.length - 1];
+      if (last) last.textContent = text;
+    }
+    const heads = v?.renderer?.heads;
+    if (heads?.length) {
+      const first = heads[0];
+      if (first) first.textContent = chapterLabel ?? '';
+    }
+  } catch { /* marginals are best-effort */ }
+}
+
+/** Clean a foliate TOC tree for rendering (labels trimmed, hrefs kept as-is). */
+export function normalizeToc(nodes: unknown): FoliateTocNode[] {
+  if (!Array.isArray(nodes)) return [];
+  const out: FoliateTocNode[] = [];
+  for (const node of nodes) {
+    const n = node as { label?: unknown; href?: unknown; subitems?: unknown; id?: unknown };
+    const label = typeof n.label === 'string' ? n.label.replace(/\s+/g, ' ').trim() : '';
+    const href = typeof n.href === 'string' && n.href ? n.href : undefined;
+    const subitems = normalizeToc(n.subitems);
+    if (!label && !href && subitems.length === 0) continue;
+    out.push({
+      label: label || 'Untitled',
+      href,
+      ...(subitems.length ? { subitems } : {}),
+      ...(typeof n.id === 'number' ? { id: n.id } : {}),
+    });
+  }
+  return out;
 }
 
 /** Open a file with foliate-js and return its metadata + cover (library indexing). */

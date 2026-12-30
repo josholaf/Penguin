@@ -67,7 +67,7 @@ export class PdfDatabase {
       CREATE TABLE IF NOT EXISTS bookmarks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-        page INTEGER NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL
+        page INTEGER NOT NULL, label TEXT NOT NULL, cfi TEXT, created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_bookmarks_doc ON bookmarks(document_id, page);
       CREATE TABLE IF NOT EXISTS annotations (
@@ -75,7 +75,7 @@ export class PdfDatabase {
         document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
         page INTEGER NOT NULL, type TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
         color TEXT NOT NULL DEFAULT '#facc15', rects TEXT NOT NULL DEFAULT '[]',
-        note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
+        cfi TEXT, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_annotations_doc ON annotations(document_id, page);
       CREATE TABLE IF NOT EXISTS native_annotations (
@@ -96,6 +96,14 @@ export class PdfDatabase {
     const docCols = this.db.prepare("PRAGMA table_info(documents)").all() as { name: string }[];
     if (!docCols.some((c) => c.name === 'format')) {
       this.db.exec("ALTER TABLE documents ADD COLUMN format TEXT NOT NULL DEFAULT 'pdf'");
+    }
+    const bookmarkCols = this.db.prepare("PRAGMA table_info(bookmarks)").all() as { name: string }[];
+    if (!bookmarkCols.some((c) => c.name === 'cfi')) {
+      this.db.exec("ALTER TABLE bookmarks ADD COLUMN cfi TEXT");
+    }
+    const annotationCols = this.db.prepare("PRAGMA table_info(annotations)").all() as { name: string }[];
+    if (!annotationCols.some((c) => c.name === 'cfi')) {
+      this.db.exec("ALTER TABLE annotations ADD COLUMN cfi TEXT");
     }
   }
 
@@ -247,30 +255,32 @@ export class PdfDatabase {
   // ---- bookmarks ----
   listBookmarks(documentId: string): Bookmark[] {
     return (this.db.prepare('SELECT * FROM bookmarks WHERE document_id=? ORDER BY page ASC').all(documentId) as
-      { id: number; document_id: string; page: number; label: string; created_at: number }[])
-      .map((r) => ({ id: r.id, documentId: r.document_id, page: r.page, label: r.label, createdAt: r.created_at }));
+      { id: number; document_id: string; page: number; label: string; cfi: string | null; created_at: number }[])
+      .map((r) => ({ id: r.id, documentId: r.document_id, page: r.page, label: r.label, cfi: r.cfi ?? null, createdAt: r.created_at }));
   }
-  addBookmark(documentId: string, page: number, label: string): Bookmark {
-    const info = this.db.prepare('INSERT INTO bookmarks (document_id, page, label, created_at) VALUES (?, ?, ?, ?)')
-      .run(documentId, page, label, Date.now());
-    return { id: Number(info.lastInsertRowid), documentId, page, label, createdAt: Date.now() };
+  addBookmark(documentId: string, page: number, label: string, cfi: string | null = null): Bookmark {
+    const createdAt = Date.now();
+    const info = this.db.prepare('INSERT INTO bookmarks (document_id, page, label, cfi, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(documentId, page, label, cfi, createdAt);
+    return { id: Number(info.lastInsertRowid), documentId, page, label, cfi, createdAt };
   }
   deleteBookmark(id: number): void { this.db.prepare('DELETE FROM bookmarks WHERE id=?').run(id); }
 
   // ---- annotations ----
   listAnnotations(documentId: string): Annotation[] {
     return (this.db.prepare('SELECT * FROM annotations WHERE document_id=? ORDER BY page ASC, created_at ASC').all(documentId) as
-      { id: number; document_id: string; page: number; type: Annotation['type']; text: string; color: string; rects: string; note: string; created_at: number }[])
+      { id: number; document_id: string; page: number; type: Annotation['type']; text: string; color: string; rects: string; cfi: string | null; note: string; created_at: number }[])
       .map((r) => ({
         id: r.id, documentId: r.document_id, page: r.page, type: r.type, text: r.text, color: r.color,
-        rects: JSON.parse(r.rects || '[]') as Annotation['rects'], note: r.note, createdAt: r.created_at,
+        rects: JSON.parse(r.rects || '[]') as Annotation['rects'], cfi: r.cfi ?? null, note: r.note, createdAt: r.created_at,
       }));
   }
-  addAnnotation(input: { documentId: string; page: number; type: Annotation['type']; text: string; color: string; rects: Annotation['rects']; note: string }): Annotation {
+  addAnnotation(input: { documentId: string; page: number; type: Annotation['type']; text: string; color: string; rects: Annotation['rects']; cfi?: string | null; note: string }): Annotation {
+    const createdAt = Date.now();
     const info = this.db.prepare(
-      'INSERT INTO annotations (document_id, page, type, text, color, rects, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(input.documentId, input.page, input.type, input.text, input.color, JSON.stringify(input.rects), input.note, Date.now());
-    return { id: Number(info.lastInsertRowid), ...input, createdAt: Date.now() };
+      'INSERT INTO annotations (document_id, page, type, text, color, rects, cfi, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(input.documentId, input.page, input.type, input.text, input.color, JSON.stringify(input.rects), input.cfi ?? null, input.note, createdAt);
+    return { id: Number(info.lastInsertRowid), ...input, cfi: input.cfi ?? null, createdAt };
   }
   updateAnnotationNote(id: number, note: string): void {
     this.db.prepare('UPDATE annotations SET note=? WHERE id=?').run(note, id);

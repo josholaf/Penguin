@@ -25,8 +25,8 @@ const api = {
   setCollectionMembership: (documentId: string, collectionId: number, assigned: boolean) =>
     ipcRenderer.invoke('collections:setMembership', documentId, collectionId, assigned),
   listBookmarks: (documentId: string) => ipcRenderer.invoke('bookmarks:list', documentId),
-  addBookmark: (documentId: string, page: number, label: string) =>
-    ipcRenderer.invoke('bookmarks:add', documentId, page, label),
+  addBookmark: (documentId: string, page: number, label: string, cfi?: string | null) =>
+    ipcRenderer.invoke('bookmarks:add', documentId, page, label, cfi ?? null),
   deleteBookmark: (id: number) => ipcRenderer.invoke('bookmarks:delete', id),
   listAnnotations: (documentId: string) => ipcRenderer.invoke('annotations:list', documentId),
   addAnnotation: (input: unknown) => ipcRenderer.invoke('annotations:add', input),
