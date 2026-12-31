@@ -160,8 +160,44 @@
       }
     } else if (d.type === 'penguin:getText') {
       handleGetText(d);
+    } else if (d.type === 'penguin:clearSelection') {
+      try { window.getSelection().removeAllRanges(); } catch (e) { /* noop */ }
     }
   });
+
+  // ---------- selection relay + link interception ----------
+  // Relay text selections to the parent (for web search). The selection
+  // itself stays entirely in the viewer; the parent never clears it except
+  // on explicit request (penguin:clearSelection).
+  var selTimer = null;
+  document.addEventListener('selectionchange', function () {
+    if (selTimer) clearTimeout(selTimer);
+    selTimer = setTimeout(function () {
+      var text = '';
+      try {
+        var s = window.getSelection();
+        if (s && !s.isCollapsed && s.rangeCount) {
+          text = s.toString().replace(/\s+/g, ' ').trim();
+        }
+      } catch (e) { /* selection unavailable */ }
+      post({ type: 'penguin:selection', text: text });
+    }, 200);
+  });
+
+  // Annotation links (http/https/mailto/tel) open in Penguin's internal
+  // browser instead of a system window. Capture phase + stopPropagation
+  // keeps PDF.js's own link handler from also firing.
+  function onLinkClick(e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    var href = a.getAttribute('href') || '';
+    if (!/^(https?:|mailto:|tel:)/i.test(href)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    post({ type: 'penguin:openLink', href: href });
+  }
+  document.addEventListener('click', onLinkClick, true);
+  document.addEventListener('auxclick', onLinkClick, true);
 
   waitReady(function (a) {
     a.eventBus.on('pagechanging', function (e) {

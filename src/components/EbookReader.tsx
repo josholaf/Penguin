@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ALargeSmall, AlertTriangle, ArrowLeft, Bookmark, BookmarkPlus, ChevronDown, ChevronLeft,
-  ChevronRight, Copy, Download, Highlighter, ListTree, Loader2, NotebookPen, PanelLeft,
+  ChevronRight, Copy, Download, Globe, Highlighter, ListTree, Loader2, NotebookPen, PanelLeft,
   PanelLeftClose, Pause, Play, Search, Trash2, Underline, X,
 } from 'lucide-react';
 import type {
@@ -12,6 +12,8 @@ import { audioCacheUrl, displayTitle, pdfUrlForPath } from '../lib/pdf';
 import {
   foliateBookInfo, normalizeToc, setFoliateMarginals, type FoliateLocation, type FoliateTocNode,
 } from '../lib/foliateBook';
+import { BrowserPanel, WebSearchPopover, type BrowserOpenRequest } from './BrowserPanel';
+import { engineHome, isExternalProtocolUrl, isSafeWebUrl, searchEngineLabel, searchUrlFor } from '../lib/searchEngines';
 interface SearchHitOut { excerpt: string; sectionLabel: string; value: string }
 type SidebarTab = 'contents' | 'annotations' | 'bookmarks';
 type ReadingTheme = 'light' | 'sepia' | 'dark' | 'black';
@@ -96,6 +98,12 @@ export function EbookReader({ documentId }: { documentId: string }) {
   const [selNoteText, setSelNoteText] = useState('');
   const [activeAnnotation, setActiveAnnotation] = useState<AnnotationRecord | null>(null);
   const [annNoteDraft, setAnnNoteDraft] = useState('');
+  const [browser, setBrowser] = useState<BrowserOpenRequest | null>(null);
+  const [browserExpanded, setBrowserExpanded] = useState(false);
+  const [browserWarm, setBrowserWarm] = useState(false);
+  const browserNonceRef = useRef(0);
+  const [webSearchOpen, setWebSearchOpen] = useState(false);
+  const [webQuery, setWebQuery] = useState('');
 
   const [readingTheme, setReadingTheme] = useState<ReadingTheme>(() => readPref(PREF_KEYS.theme, 'light'));
   const [fontSize, setFontSize] = useState<number>(() => readPref(PREF_KEYS.fontSize, 17));
@@ -166,6 +174,30 @@ export function EbookReader({ documentId }: { documentId: string }) {
     utteranceRef.current = null;
     setListening(false);
   }, []);
+
+  const openBrowser = useCallback((url: string) => {
+    if (!isSafeWebUrl(url)) return;
+    setBrowserExpanded(false);
+    browserNonceRef.current += 1;
+    setBrowser({ url, nonce: browserNonceRef.current });
+  }, []);
+
+  // Warm the browser process (hidden panel on the engine home page) as soon
+  // as the user selects text, so the first search/link open is instant.
+  useEffect(() => {
+    if (selection) setBrowserWarm(true);
+  }, [selection]);
+
+  const submitWebSearch = useCallback((query: string, define = false) => {
+    const q = define ? `${query} definition` : query;
+    const url = searchUrlFor(settings.searchEngine, q);
+    setWebSearchOpen(false);
+    if (settings.searchOpenTarget === 'external') {
+      void api?.openExternal(url).catch(() => undefined);
+    } else {
+      openBrowser(url);
+    }
+  }, [api, openBrowser, settings.searchEngine, settings.searchOpenTarget]);
 
   const toFoliateAnnotation = useCallback((a: AnnotationRecord) => ({
     value: a.cfi ?? '', color: a.color, type: a.type, text: a.text, note: a.note,
@@ -241,8 +273,10 @@ export function EbookReader({ documentId }: { documentId: string }) {
 
         view.addEventListener('external-link', (e: any) => {
           const href = e?.detail?.href_ ?? e?.detail?.href;
-          if (href) void window.api?.openExternal(href).catch(() => undefined);
           e?.preventDefault?.();
+          if (!href) return;
+          if (isSafeWebUrl(href)) openBrowser(href);
+          else if (isExternalProtocolUrl(href)) void window.api?.openExternal(href).catch(() => undefined);
         });
 
         view.addEventListener('load', (e: any) => {
@@ -650,6 +684,8 @@ export function EbookReader({ documentId }: { documentId: string }) {
     const inField = !!target && typeof target.closest === 'function' && !!target.closest('input, textarea, select');
     if (e.key === 'Escape') {
       if (activeAnnotation) { setActiveAnnotation(null); return; }
+      if (webSearchOpen) { setWebSearchOpen(false); return; }
+      if (browser) { setBrowser(null); return; }
       if (readingOpen) { setReadingOpen(false); return; }
       if (searchOpen) { closeSearch(); return; }
       if (selection) { clearSelectionBar(true); return; }
@@ -1041,7 +1077,7 @@ export function EbookReader({ documentId }: { documentId: string }) {
             </div>
           )}
 
-          {selection && !loading && (
+          {selection && !loading && !browser && (
             <div className="absolute bottom-4 left-1/2 z-30 w-[min(620px,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-white/10 bg-[#23252b]/95 px-3 py-2.5 text-neutral-100 shadow-2xl backdrop-blur">
               <div className="flex items-start gap-2">
                 <p className="min-w-0 flex-1 line-clamp-2 text-[13px] italic leading-snug text-neutral-200">“{selection.text}”</p>
@@ -1057,6 +1093,11 @@ export function EbookReader({ documentId }: { documentId: string }) {
                     onClick={() => { void deleteAnnotationRecord(existingForSelection); clearSelectionBar(false); }}
                     className="flex items-center gap-1.5 rounded-lg bg-red-600/90 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-500"
                   ><Trash2 className="h-3.5 w-3.5" />Remove</button>
+                  <button
+                    onClick={() => { setWebQuery(selection.text); setWebSearchOpen(true); }}
+                    className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15"
+                    title="Search the web for this text"
+                  ><Globe className="h-3.5 w-3.5" />Search</button>
                 </div>
               ) : selNoteOpen ? (
                 <div className="mt-2">
@@ -1078,6 +1119,7 @@ export function EbookReader({ documentId }: { documentId: string }) {
                   <button onClick={() => void createAnnotation('highlight', '')} className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover" title="Highlight selection"><Highlighter className="h-3.5 w-3.5" />Highlight</button>
                   <button onClick={() => void createAnnotation('underline', '')} className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15" title="Underline selection"><Underline className="h-3.5 w-3.5" />Underline</button>
                   <button onClick={() => setSelNoteOpen(true)} className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15" title="Highlight with a note"><NotebookPen className="h-3.5 w-3.5" />Note</button>
+                  <button onClick={() => { setWebQuery(selection.text); setWebSearchOpen(true); }} className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15" title="Search the web for this text"><Globe className="h-3.5 w-3.5" />Search</button>
                   <button
                     onClick={() => { void navigator.clipboard?.writeText(selection.text).catch(() => undefined); clearSelectionBar(false); }}
                     className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15" title="Copy selection"
@@ -1121,6 +1163,35 @@ export function EbookReader({ documentId }: { documentId: string }) {
                   className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/15"
                 ><Trash2 className="h-3.5 w-3.5" />Delete</button>
               </div>
+            </div>
+          )}
+
+          {webSearchOpen && (
+            <>
+              <div className="fixed inset-0 z-[35]" onClick={() => setWebSearchOpen(false)} />
+              <div className="absolute right-3 top-3 z-40">
+                <WebSearchPopover
+                  initialQuery={webQuery}
+                  engineLabel={searchEngineLabel(settings.searchEngine)}
+                  targetLabel={settings.searchOpenTarget === 'internal' ? 'Internal browser' : 'External browser'}
+                  onSearch={(q) => submitWebSearch(q)}
+                  onDefine={(q) => submitWebSearch(q, true)}
+                  onClose={() => setWebSearchOpen(false)}
+                />
+              </div>
+            </>
+          )}
+
+          {(browser || browserWarm) && (
+            <div className={browser ? `absolute bottom-0 right-0 top-0 z-40 border-l border-white/10 shadow-2xl ${browserExpanded ? 'left-0' : 'w-[min(580px,58%)]'}` : 'hidden'}>
+              <BrowserPanel
+                initialUrl={browser?.url ?? engineHome(settings.searchEngine)}
+                openRequest={browser}
+                searchEngine={settings.searchEngine}
+                expanded={browserExpanded}
+                onToggleExpand={() => setBrowserExpanded((v) => !v)}
+                onClose={() => { setBrowser(null); setBrowserExpanded(false); }}
+              />
             </div>
           )}
         </div>

@@ -724,7 +724,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const show = (...words: string[]) => !q || words.join(' ').toLowerCase().includes(q);
 
   const navItems: { id: typeof section; label: string; icon: React.ReactNode; keywords: string }[] = [
-    { id: 'general', label: 'General', icon: <SettingsIcon className="h-4 w-4" />, keywords: 'general covers thumbnails documents storage finished library stats' },
+    { id: 'general', label: 'General', icon: <SettingsIcon className="h-4 w-4" />, keywords: 'general covers thumbnails documents storage finished library stats search engine google duckduckgo bing brave browser internal external web' },
     { id: 'appearance', label: 'Appearance', icon: <Palette className="h-4 w-4" />, keywords: 'appearance theme dark light system accent colour color layout single continuous two page zoom fit' },
     { id: 'narration', label: 'Narration', icon: <Headphones className="h-4 w-4" />, keywords: 'narration voice piper engine tts download pack lessac amy alan system' },
     { id: 'library', label: 'Library', icon: <FolderOpen className="h-4 w-4" />, keywords: 'library folders folder rescan restore watch directory excluded' },
@@ -745,6 +745,39 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         {show('covers thumbnails previews') && (
           <SettingRow title="Show document covers" desc="Show generated first-page covers in the library.">
             <ToggleSwitch checked={settings.showThumbnails} onChange={(v) => void updateSettings({ showThumbnails: v })} label="Show document covers" />
+          </SettingRow>
+        )}
+      </div>
+      <h3 className={`${sectionTitleCls} mt-6`}>Web search</h3>
+      <div className={cardCls}>
+        {show('search engine google duckduckgo bing brave default') && (
+          <SettingRow title="Default search engine" desc="Used when you search selected text from a book.">
+            <MenuSelect
+              value={settings.searchEngine}
+              onChange={(v) => void updateSettings({ searchEngine: v as 'google' | 'duckduckgo' | 'bing' | 'brave' })}
+              ariaLabel="Default search engine"
+              triggerClassName={ctrlCls}
+              options={[
+                { value: 'google', label: 'Google' },
+                { value: 'duckduckgo', label: 'DuckDuckGo' },
+                { value: 'bing', label: 'Bing' },
+                { value: 'brave', label: 'Brave Search' },
+              ]}
+            />
+          </SettingRow>
+        )}
+        {show('search open browser internal external window selected text') && (
+          <SettingRow title="Open searches in" desc="Book links always open in Penguin’s internal browser.">
+            <MenuSelect
+              value={settings.searchOpenTarget}
+              onChange={(v) => void updateSettings({ searchOpenTarget: v as 'internal' | 'external' })}
+              ariaLabel="Open searches in"
+              triggerClassName={ctrlCls}
+              options={[
+                { value: 'internal', label: 'Internal browser' },
+                { value: 'external', label: 'External browser' },
+              ]}
+            />
           </SettingRow>
         )}
       </div>
@@ -1177,7 +1210,7 @@ const DISCOVER_HOME = 'https://welib.gl/';
 const IS_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 /** In-app browser for discovering/reading books online (WeLib). Electron embeds a <webview>; Tauri overlays a native child webview positioned over the frame. */
-function DiscoverView() {
+function DiscoverView({ active = true }: { active?: boolean }) {
   const webviewRef = useRef<any>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const api = window.api;
@@ -1203,16 +1236,21 @@ function DiscoverView() {
     };
     const onStart = () => setLoading(true);
     const onStop = () => { setLoading(false); syncNav(); };
+    // Heavy pages keep connections open long after the main frame is done;
+    // dismiss the spinner on finish-load instead of waiting for stop.
+    const onFinish = () => setLoading(false);
     wv.addEventListener('did-navigate', onNavigate);
     wv.addEventListener('did-navigate-in-page', onNavigate);
     wv.addEventListener('did-start-loading', onStart);
     wv.addEventListener('did-stop-loading', onStop);
+    wv.addEventListener('did-finish-load', onFinish);
     return () => {
       try {
         wv.removeEventListener('did-navigate', onNavigate);
         wv.removeEventListener('did-navigate-in-page', onNavigate);
         wv.removeEventListener('did-start-loading', onStart);
         wv.removeEventListener('did-stop-loading', onStop);
+        wv.removeEventListener('did-finish-load', onFinish);
       } catch { /* tearing down */ }
     };
   }, []);
@@ -1220,6 +1258,10 @@ function DiscoverView() {
   // Tauri: keep the native child webview positioned over the frame.
   useEffect(() => {
     if (!IS_TAURI || !api?.discoverShow) return;
+    if (!active) {
+      void api.discoverHide?.().catch(() => undefined);
+      return;
+    }
     const sync = () => {
       const el = frameRef.current;
       if (!el) return;
@@ -1246,7 +1288,7 @@ function DiscoverView() {
       void api.discoverHide?.().catch(() => undefined);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [active]);
 
   const resolveDiscoverInput = (raw: string): string => {
     const text = raw.trim();
@@ -1464,6 +1506,12 @@ export function LibraryShell() {
   }, [sidebarCollapsed]);
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
+  // Keep Discover mounted after its first visit so returning is instant
+  // (cold webview startup + welib.gl reload made it feel slow).
+  const [discoverMounted, setDiscoverMounted] = useState(false);
+  useEffect(() => {
+    if (view === 'discover') setDiscoverMounted(true);
+  }, [view]);
   useEffect(() => {
     if (!vaultMenuOpen) return;
     const onDown = (e: MouseEvent) => {
@@ -1709,9 +1757,13 @@ export function LibraryShell() {
         </header>
         )}
 
-        {view === 'discover' ? (
-          <DiscoverView />
-        ) : view === 'downloads' ? (
+        {discoverMounted && (
+          <div className={view === 'discover' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+            <DiscoverView active={view === 'discover'} />
+          </div>
+        )}
+
+        {view === 'discover' ? null : view === 'downloads' ? (
           <DownloadsView />
         ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">

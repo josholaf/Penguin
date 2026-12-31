@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Bookmark, BookmarkPlus, Headphones, Loader2,
+  ArrowLeft, Bookmark, BookmarkPlus, Copy, Globe, Headphones, Loader2,
   Pause, Play, Power, SkipBack,
   SkipForward, Square, Trash2, X,
 } from 'lucide-react';
@@ -13,6 +13,8 @@ import { MenuSelect } from './MenuSelect';
 import { ReflowReader } from './ReflowReader';
 import { EbookReader } from './EbookReader';
 import { isFoliateFormat } from '../lib/foliateBook';
+import { BrowserPanel, WebSearchPopover, type BrowserOpenRequest } from './BrowserPanel';
+import { engineHome, isExternalProtocolUrl, isSafeWebUrl, searchEngineLabel, searchUrlFor } from '../lib/searchEngines';
 
 interface OutlineEntry { title: string; page: number | null; depth: number }
 
@@ -37,6 +39,13 @@ function FirefoxReader({ documentId }: { documentId: string }) {
   const [outline, setOutline] = useState<OutlineEntry[]>([]);
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
+  const [pdfSelection, setPdfSelection] = useState<string | null>(null);
+  const [webSearchOpen, setWebSearchOpen] = useState(false);
+  const [webQuery, setWebQuery] = useState('');
+  const [browser, setBrowser] = useState<BrowserOpenRequest | null>(null);
+  const [browserExpanded, setBrowserExpanded] = useState(false);
+  const [browserWarm, setBrowserWarm] = useState(false);
+  const browserNonceRef = useRef(0);
 
 
   // ---- listen (read-aloud) state --------------------------------------
@@ -103,6 +112,30 @@ function FirefoxReader({ documentId }: { documentId: string }) {
     try { iframeRef.current?.contentWindow?.postMessage(msg, '*'); } catch { /* frame gone */ }
   }, []);
 
+  const openBrowser = useCallback((url: string) => {
+    if (!isSafeWebUrl(url)) return;
+    setBrowserExpanded(false);
+    browserNonceRef.current += 1;
+    setBrowser({ url, nonce: browserNonceRef.current });
+  }, []);
+
+  // Warm the browser process (hidden panel on the engine home page) on the
+  // first text selection, so search/link opens are instant.
+  useEffect(() => {
+    if (pdfSelection) setBrowserWarm(true);
+  }, [pdfSelection]);
+
+  const submitWebSearch = useCallback((query: string, define = false) => {
+    const q = define ? `${query} definition` : query;
+    const url = searchUrlFor(settings.searchEngine, q);
+    setWebSearchOpen(false);
+    if (settings.searchOpenTarget === 'external') {
+      void api?.openExternal(url).catch(() => undefined);
+    } else {
+      openBrowser(url);
+    }
+  }, [api, openBrowser, settings.searchEngine, settings.searchOpenTarget]);
+
   const gotoPage = useCallback((page: number) => {
     currentPageRef.current = page;
     setCurrentPage(page);
@@ -156,6 +189,13 @@ function FirefoxReader({ documentId }: { documentId: string }) {
         nativeSaveTimerRef.current = setTimeout(() => {
           void api?.saveNativeAnnotations(documentId, serialized).catch(() => undefined);
         }, 400);
+      } else if (d.type === 'penguin:selection') {
+        const text = typeof d.text === 'string' ? d.text.trim() : '';
+        setPdfSelection(text.length >= 2 ? text.slice(0, 4000) : null);
+      } else if (d.type === 'penguin:openLink') {
+        const href = typeof d.href === 'string' ? d.href : '';
+        if (isSafeWebUrl(href)) openBrowser(href);
+        else if (isExternalProtocolUrl(href)) void api?.openExternal(href).catch(() => undefined);
       } else if (d.type === 'penguin:textResult') {
         const pending = textRequestsRef.current.get(d.requestId as string);
         if (pending) {
@@ -403,14 +443,18 @@ function FirefoxReader({ documentId }: { documentId: string }) {
     }
   }, [listening, speakSentence]);
 
-  // Escape closes the bookmarks panel (selection is handled natively by Mozilla's viewer).
+  // Escape closes the browser/search/bookmark panels (selection is handled
+  // natively by Mozilla's viewer; Penguin only relays it for web search).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setBookmarksOpen(false);
+      if (e.key !== 'Escape') return;
+      if (webSearchOpen) { setWebSearchOpen(false); return; }
+      if (browser) { setBrowser(null); setBrowserExpanded(false); return; }
+      setBookmarksOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [browser, webSearchOpen]);
 
   if (!doc) {
     return (
@@ -434,6 +478,9 @@ function FirefoxReader({ documentId }: { documentId: string }) {
           <span className="block truncate text-[13px] font-medium leading-tight">{displayTitle(doc)}</span>
         </div>
         {doc.author && <span className="hidden max-w-[240px] truncate text-xs text-neutral-400 lg:block">{doc.author}</span>}
+        <button onClick={() => openBrowser(engineHome(settings.searchEngine))} className={toolbarBtn} title="Open web browser" aria-label="Open web browser">
+          <Globe className="h-[18px] w-[18px]" />
+        </button>
         <button onClick={() => void toggleBookmark()} className={toolbarBtn} title={isBookmarked ? 'Remove bookmark for this page' : 'Bookmark this page'} aria-label="Toggle bookmark">
           {isBookmarked ? <Bookmark className="h-[18px] w-[18px] fill-accent text-accent" /> : <BookmarkPlus className="h-[18px] w-[18px]" />}
         </button>
@@ -598,6 +645,61 @@ function FirefoxReader({ documentId }: { documentId: string }) {
                 <div className="h-full bg-accent transition-all" style={{ width: `${Math.round(((listenIndex + 1) / listenSentences.length) * 100)}%` }} />
               </div>
             )}
+          </div>
+        )}
+
+        {/* Selected-text bar (selection lives in the viewer; kept intact while searching) */}
+        {pdfSelection && !browser && (
+          <div className="absolute bottom-4 left-1/2 z-30 w-[min(560px,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-black/10 bg-[#1b1c20]/95 px-3 py-2.5 text-white shadow-2xl backdrop-blur">
+            <div className="flex items-start gap-2">
+              <p className="min-w-0 flex-1 line-clamp-2 text-[13px] italic leading-snug text-neutral-200">“{pdfSelection}”</p>
+              <button
+                onClick={() => { setPdfSelection(null); sendToFrame({ type: 'penguin:clearSelection' }); }}
+                className="shrink-0 rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white"
+                aria-label="Clear selection"
+              ><X className="h-4 w-4" /></button>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <button
+                onClick={() => { setWebQuery(pdfSelection); setWebSearchOpen(true); }}
+                className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
+                title="Search the web for this text"
+              ><Globe className="h-3.5 w-3.5" />Search</button>
+              <button
+                onClick={() => { void navigator.clipboard?.writeText(pdfSelection).catch(() => undefined); setPdfSelection(null); sendToFrame({ type: 'penguin:clearSelection' }); }}
+                className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15"
+                title="Copy selection"
+              ><Copy className="h-3.5 w-3.5" />Copy</button>
+            </div>
+          </div>
+        )}
+
+        {webSearchOpen && (
+          <>
+            <div className="fixed inset-0 z-[35]" onClick={() => setWebSearchOpen(false)} />
+            <div className="absolute right-3 top-3 z-40">
+              <WebSearchPopover
+                initialQuery={webQuery}
+                engineLabel={searchEngineLabel(settings.searchEngine)}
+                targetLabel={settings.searchOpenTarget === 'internal' ? 'Internal browser' : 'External browser'}
+                onSearch={(q) => submitWebSearch(q)}
+                onDefine={(q) => submitWebSearch(q, true)}
+                onClose={() => setWebSearchOpen(false)}
+              />
+            </div>
+          </>
+        )}
+
+        {(browser || browserWarm) && (
+          <div className={browser ? `absolute bottom-0 right-0 top-0 z-40 border-l border-black/20 shadow-2xl ${browserExpanded ? 'left-0' : 'w-[min(580px,58%)]'}` : 'hidden'}>
+            <BrowserPanel
+              initialUrl={browser?.url ?? engineHome(settings.searchEngine)}
+              openRequest={browser}
+              searchEngine={settings.searchEngine}
+              expanded={browserExpanded}
+              onToggleExpand={() => setBrowserExpanded((v) => !v)}
+              onClose={() => { setBrowser(null); setBrowserExpanded(false); }}
+            />
           </div>
         )}
       </div>

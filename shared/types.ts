@@ -85,6 +85,12 @@ export interface TtsVoiceInfo {
 
 export type TtsEngine = 'piper' | 'system';
 
+/** Web search engine used for selected-text search from books. */
+export type SearchEngineId = 'google' | 'duckduckgo' | 'bing' | 'brave';
+
+/** Where selected-text web searches open. */
+export type SearchOpenTarget = 'internal' | 'external';
+
 export interface AppSettings {
   theme: ThemeMode;
   accent: AccentColor;
@@ -96,6 +102,10 @@ export interface AppSettings {
   showThumbnails: boolean;
   /** Folder Discover downloads save into ('' = first library folder). */
   currentLibraryPath: string;
+  /** Default engine for selected-text web search. */
+  searchEngine: SearchEngineId;
+  /** Open selected-text searches in Penguin's internal browser or the system browser. */
+  searchOpenTarget: SearchOpenTarget;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -108,6 +118,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultZoomScale: 1,
   showThumbnails: true,
   currentLibraryPath: '',
+  searchEngine: 'google',
+  searchOpenTarget: 'internal',
 };
 
 /** One Discover download tracked by the main process. */

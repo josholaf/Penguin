@@ -495,6 +495,12 @@ function registerIpc(): void {
         allowed.currentLibraryPath = p.currentLibraryPath;
       }
     }
+    if (p.searchEngine === 'google' || p.searchEngine === 'duckduckgo' || p.searchEngine === 'bing' || p.searchEngine === 'brave') {
+      allowed.searchEngine = p.searchEngine;
+    }
+    if (p.searchOpenTarget === 'internal' || p.searchOpenTarget === 'external') {
+      allowed.searchOpenTarget = p.searchOpenTarget;
+    }
     const settings = db.updateSettings(allowed);
     broadcastState();
     return settings;
@@ -634,7 +640,14 @@ if (!gotLock) {
     app.on('web-contents-created', (_e, contents) => {
       if (contents.getType() === 'webview') {
         contents.setWindowOpenHandler(({ url }) => {
-          void contents.loadURL(url).catch(() => undefined);
+          // Popups stay inside the guest tab (http/https); OS protocols go to
+          // the system handler; everything else (javascript:, data:, file:)
+          // is denied outright.
+          if (/^https?:\/\//i.test(url)) {
+            void contents.loadURL(url).catch(() => undefined);
+          } else if (/^(mailto|tel):/i.test(url)) {
+            void shell.openExternal(url).catch(() => undefined);
+          }
           return { action: 'deny' };
         });
       }
