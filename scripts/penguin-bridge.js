@@ -83,6 +83,14 @@
     } catch (e) { /* viewer busy */ }
   }
 
+  // view.annotationEditorLayer is an AnnotationEditorLayerBuilder; the real
+  // layer (with deserialize/createAndAddNewEditor) is its
+  // .annotationEditorLayer property, created on first render.
+  function realEditorLayer(view) {
+    var builder = view && view.annotationEditorLayer;
+    return (builder && builder.annotationEditorLayer) || null;
+  }
+
   async function tryRestorePending() {
     var a = app();
     if (!a || !a.pdfViewer || !pendingRestore.length) return;
@@ -91,7 +99,7 @@
       var data = pendingRestore[i];
       var pageIndex = typeof data.pageIndex === 'number' ? data.pageIndex : -1;
       var view = pageIndex >= 0 ? a.pdfViewer.getPageView(pageIndex) : null;
-      var layer = view && view.annotationEditorLayer;
+      var layer = realEditorLayer(view);
       if (!layer) { remaining.push(data); continue; }
       try {
         var editor = await layer.deserialize(data);
@@ -162,6 +170,10 @@
       handleGetText(d);
     } else if (d.type === 'penguin:clearSelection') {
       try { window.getSelection().removeAllRanges(); } catch (e) { /* noop */ }
+    } else if (d.type === 'penguin:setTint') {
+      applyTint(d.tint);
+    } else if (d.type === 'penguin:addHighlight') {
+      addHighlightFromSelection(d.color);
     }
   });
 
@@ -170,19 +182,166 @@
   // itself stays entirely in the viewer; the parent never clears it except
   // on explicit request (penguin:clearSelection).
   var selTimer = null;
+  // Cached selection (nodes + boxes) captured while the selection is live.
+  // Clicking a Penguin toolbar button blurs this document and can collapse
+  // the live selection before the parent's click message arrives, and
+  // pdf.js computes highlight boxes from the live selection — so highlight
+  // creation must work from this cache.
+  var lastSelection = null;
   document.addEventListener('selectionchange', function () {
     if (selTimer) clearTimeout(selTimer);
     selTimer = setTimeout(function () {
       var text = '';
+      var rect = null;
       try {
         var s = window.getSelection();
         if (s && !s.isCollapsed && s.rangeCount) {
           text = s.toString().replace(/\s+/g, ' ').trim();
+          var r = s.getRangeAt(0).getBoundingClientRect();
+          if (r.width > 0) rect = { x: r.x, y: r.y, w: r.width, h: r.height };
+          try {
+            var anchorEl = s.anchorNode && s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode && s.anchorNode.parentElement;
+            var textLayer = anchorEl && anchorEl.closest ? anchorEl.closest('.textLayer') : null;
+            var ui0 = uiManager(app());
+            var boxes0 = textLayer && ui0 && typeof ui0.getSelectionBoxes === 'function' ? ui0.getSelectionBoxes(textLayer) : null;
+            lastSelection = {
+              anchorNode: s.anchorNode,
+              anchorOffset: s.anchorOffset,
+              focusNode: s.focusNode,
+              focusOffset: s.focusOffset,
+              text: s.toString(),
+              textLayer: textLayer,
+              boxes: boxes0,
+            };
+          } catch (e) { /* caching is best-effort */ }
         }
       } catch (e) { /* selection unavailable */ }
-      post({ type: 'penguin:selection', text: text });
+      // A collapse caused by clicking Penguin's own UI (the book document
+      // lost focus) must not dismiss the selection toolbar/dictionary.
+      if (!text) {
+        var focused = true;
+        try { focused = document.hasFocus(); } catch (e) { /* assume focused */ }
+        if (!focused) return;
+        lastSelection = null;
+      }
+      post({ type: 'penguin:selection', text: text, rect: rect });
     }, 200);
   });
+
+  // Penguin chrome fixes for the Mozilla viewer: hide the native Highlight
+  // editor button (Penguin highlights are managed its own way) and any
+  // native selection popup, so Penguin's own selection toolbar is the one
+  // users see.
+  var uiFix = document.createElement('style');
+  uiFix.id = 'penguin-ui-fix';
+  uiFix.textContent = '#editorHighlight{display:none!important}#selectionPopup{display:none!important}';
+  (document.head || document.documentElement).appendChild(uiFix);
+
+  // ---------- reading tint ----------
+  // Page tints for comfortable reading (sepia / dark / black) applied to the
+  // rendered pages; the viewer background follows the tint.
+  var TINT_CSS = {
+    none: '',
+    sepia: '.page{filter:sepia(.38) saturate(.75) brightness(.96) contrast(.98)!important}'
+      + '#viewerContainer{background-color:#cfc4a6!important}',
+    dark: '.page{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(1.02)!important}'
+      + '#viewerContainer{background-color:#232323!important}',
+    black: '.page{filter:invert(1) hue-rotate(180deg) brightness(.8) contrast(1.05)!important}'
+      + '#viewerContainer{background-color:#000!important}',
+  };
+  // Create a native highlight editor from the current selection with the
+  // requested colour — mirrors AnnotationEditorUIManager.highlightSelection
+  // but passes an explicit colour into the editor constructor.
+  function addHighlightFromSelection(color) {
+    var a = app();
+    var ui = uiManager(a);
+    if (!a || !ui || !a.pdfDocument) return;
+    var data = null;
+    var sel = null;
+    try { sel = window.getSelection(); } catch (e) { /* no live selection */ }
+    if (sel && !sel.isCollapsed && sel.rangeCount) {
+      var anchorElement = sel.anchorNode && sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode && sel.anchorNode.parentElement;
+      var liveLayer = anchorElement && anchorElement.closest ? anchorElement.closest('.textLayer') : null;
+      var liveBoxes = liveLayer && typeof ui.getSelectionBoxes === 'function' ? ui.getSelectionBoxes(liveLayer) : null;
+      if (liveLayer && liveBoxes) {
+        data = {
+          anchorNode: sel.anchorNode,
+          anchorOffset: sel.anchorOffset,
+          focusNode: sel.focusNode,
+          focusOffset: sel.focusOffset,
+          text: sel.toString(),
+          textLayer: liveLayer,
+          boxes: liveBoxes,
+        };
+      }
+    }
+    if (!data && lastSelection) data = lastSelection;
+    if (!data || !data.textLayer) return;
+    var boxes = data.boxes;
+    if (!boxes && typeof ui.getSelectionBoxes === 'function') {
+      try { boxes = ui.getSelectionBoxes(data.textLayer); } catch (e) { /* no boxes */ }
+    }
+    if (!boxes) return;
+    var layer = null;
+    for (var p = 0; p < a.pdfDocument.numPages; p++) {
+      var view = a.pdfViewer.getPageView(p);
+      var candidate = realEditorLayer(view);
+      if (candidate && typeof candidate.hasTextLayer === 'function' && candidate.hasTextLayer(data.textLayer)) {
+        layer = candidate;
+        break;
+      }
+    }
+    if (!layer) {
+      var current = a.pdfViewer.getPageView(a.pdfViewer.currentPageNumber - 1);
+      layer = realEditorLayer(current);
+    }
+    if (!layer || typeof layer.createAndAddNewEditor !== 'function') return;
+    try { if (sel) sel.removeAllRanges(); } catch (e) { /* already collapsed */ }
+    lastSelection = null;
+    var createData = {
+      methodOfCreation: 'penguin_toolbar',
+      boxes: boxes,
+      anchorNode: data.anchorNode,
+      anchorOffset: data.anchorOffset,
+      focusNode: data.focusNode,
+      focusOffset: data.focusOffset,
+      text: data.text,
+      color: color,
+    };
+    var created = false;
+    function doCreate() {
+      if (created) return;
+      created = true;
+      try {
+        layer.createAndAddNewEditor({ x: 0, y: 0 }, false, createData);
+        if (typeof ui.showAllEditors === 'function') ui.showAllEditors('highlight', true, true);
+      } catch (e) { /* editor creation failed */ }
+      // Back to plain text selection immediately: no highlight mode, no
+      // selected-editor "pen" chrome left behind after tapping a colour.
+      try { if (typeof ui.unselectAll === 'function') ui.unselectAll(); } catch (e) { /* noop */ }
+      try { ui.switchToMode(0, function () {}); } catch (e) { /* noop */ }
+      setTimeout(function () { snapshotIfChanged(true); }, 300);
+    }
+    // createAndAddNewEditor only builds editors while the uiManager mode is
+    // HIGHLIGHT (9); switch there first (callback on mode-change event),
+    // with a timed fallback in case the event never fires.
+    try {
+      ui.switchToMode(9, doCreate);
+    } catch (e) {
+      doCreate();
+    }
+    setTimeout(function () { if (!created) doCreate(); }, 900);
+  }
+
+  function applyTint(tint) {
+    var el = document.getElementById('penguin-tint');
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'penguin-tint';
+      (document.head || document.documentElement).appendChild(el);
+    }
+    el.textContent = TINT_CSS[tint] || '';
+  }
 
   // Annotation links (http/https/mailto/tel) open in Penguin's internal
   // browser instead of a system window. Capture phase + stopPropagation

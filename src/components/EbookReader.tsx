@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ALargeSmall, AlertTriangle, ArrowLeft, Bookmark, BookmarkPlus, ChevronDown, ChevronLeft,
-  ChevronRight, Copy, Download, Globe, Highlighter, ListTree, Loader2, NotebookPen, PanelLeft,
-  PanelLeftClose, Pause, Play, Search, Trash2, Underline, X,
+  BookOpen, ChevronRight, Copy, Download, Globe, Highlighter, Languages, ListTree, Loader2, NotebookPen, PanelLeft,
+  PanelLeftClose, Pause, Play, Search, Trash2, Underline, Volume2, X,
 } from 'lucide-react';
 import type {
   Annotation as AnnotationRecord, Bookmark as BookmarkRecord,
@@ -13,10 +13,11 @@ import {
   foliateBookInfo, normalizeToc, setFoliateMarginals, type FoliateLocation, type FoliateTocNode,
 } from '../lib/foliateBook';
 import { BrowserPanel, WebSearchPopover, type BrowserOpenRequest } from './BrowserPanel';
+import { LookupPanel } from './LookupPanel';
 import { engineHome, isExternalProtocolUrl, isSafeWebUrl, searchEngineLabel, searchUrlFor } from '../lib/searchEngines';
 interface SearchHitOut { excerpt: string; sectionLabel: string; value: string }
 type SidebarTab = 'contents' | 'annotations' | 'bookmarks';
-type ReadingTheme = 'light' | 'sepia' | 'dark' | 'black';
+type ReadingTheme = 'auto' | 'light' | 'sepia' | 'dark' | 'black';
 type Spread = 'single' | 'two';
 
 interface SelectionState {
@@ -24,9 +25,16 @@ interface SelectionState {
   text: string;
   index: number;
   selDoc: Document;
+  /** Selection box in main-window coordinates (for anchoring the toolbar). */
+  rect: { x: number; y: number; w: number; h: number } | null;
 }
 
-const READING_THEMES: Record<ReadingTheme, {
+type LookupTabKind = 'dictionary' | 'wikipedia' | 'translation';
+type FontKind = 'publisher' | 'serif' | 'sans' | 'mono';
+
+const HIGHLIGHT_COLORS = ['#facc15', '#4ade80', '#60a5fa', '#f472b6', '#c084fc'];
+
+const READING_THEMES: Record<Exclude<ReadingTheme, 'auto'>, {
   label: string; pageBg: string; fg: string; link: string; selection: string; wrapper: string;
 }> = {
   light: { label: 'Light', pageBg: '#ffffff', fg: '#1c1a17', link: '#175cd3', selection: '#fde68a', wrapper: '#ddd9ce' },
@@ -52,6 +60,13 @@ const PREF_KEYS = {
   spacing: 'penguin-ebook-spacing',
   flow: 'penguin-ebook-flow',
   spread: 'penguin-ebook-spread',
+  fontKind: 'penguin-ebook-font-kind',
+  justify: 'penguin-ebook-justify',
+  hyphenate: 'penguin-ebook-hyphenate',
+  animatePages: 'penguin-ebook-animate',
+  keepPublisher: 'penguin-ebook-keep-publisher',
+  marginPct: 'penguin-ebook-margin-pct',
+  lineWidth: 'penguin-ebook-line-width',
 };
 
 /**
@@ -104,14 +119,24 @@ export function EbookReader({ documentId }: { documentId: string }) {
   const browserNonceRef = useRef(0);
   const [webSearchOpen, setWebSearchOpen] = useState(false);
   const [webQuery, setWebQuery] = useState('');
+  const [lookupTab, setLookupTab] = useState<LookupTabKind | null>(null);
+  const [selColor, setSelColor] = useState(HIGHLIGHT_COLORS[0]);
 
-  const [readingTheme, setReadingTheme] = useState<ReadingTheme>(() => readPref(PREF_KEYS.theme, 'light'));
+  const [readingTheme, setReadingTheme] = useState<ReadingTheme>(() => readPref(PREF_KEYS.theme, 'auto'));
   const [fontSize, setFontSize] = useState<number>(() => readPref(PREF_KEYS.fontSize, 17));
   const [lineSpacing, setLineSpacing] = useState<number>(() => readPref(PREF_KEYS.spacing, 1.65));
   const [flow, setFlow] = useState<'paginated' | 'scrolled'>(() => readPref(PREF_KEYS.flow, 'paginated'));
   const [spread, setSpread] = useState<Spread>(() => readPref(PREF_KEYS.spread, 'two'));
+  const [fontKind, setFontKind] = useState<FontKind>(() => readPref(PREF_KEYS.fontKind, 'serif'));
+  const [justify, setJustify] = useState<boolean>(() => readPref(PREF_KEYS.justify, false));
+  const [hyphenate, setHyphenate] = useState<boolean>(() => readPref(PREF_KEYS.hyphenate, false));
+  const [animatePages, setAnimatePages] = useState<boolean>(() => readPref(PREF_KEYS.animatePages, true));
+  const [keepPublisher, setKeepPublisher] = useState<boolean>(() => readPref(PREF_KEYS.keepPublisher, false));
+  const [marginPct, setMarginPct] = useState<number>(() => readPref(PREF_KEYS.marginPct, 6));
+  const [lineWidth, setLineWidth] = useState<number>(() => readPref(PREF_KEYS.lineWidth, 720));
 
   const hostRef = useRef<HTMLDivElement>(null);
+  const readerBoxRef = useRef<HTMLDivElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   const viewRef = useRef<any>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -135,7 +160,12 @@ export function EbookReader({ documentId }: { documentId: string }) {
   const keyHandlerRef = useRef<(e: any) => void>(() => undefined);
   const initialPctRef = useRef(doc ? Math.min(100, Math.max(0, doc.lastPage)) : 0);
   const format = doc?.format || 'epub';
-  const theme = READING_THEMES[readingTheme];
+  const effectiveTheme: Exclude<ReadingTheme, 'auto'> = readingTheme === 'auto'
+    ? (settings.theme === 'dark' || (settings.theme === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
+      ? 'dark'
+      : 'light')
+    : readingTheme;
+  const theme = READING_THEMES[effectiveTheme];
 
   useEffect(() => { annotationsRef.current = annotations; }, [annotations]);
   useEffect(() => { ttsEngineRef.current = settings.ttsEngine; }, [settings.ttsEngine]);
@@ -145,6 +175,13 @@ export function EbookReader({ documentId }: { documentId: string }) {
   useEffect(() => { writePref(PREF_KEYS.spacing, lineSpacing); }, [lineSpacing]);
   useEffect(() => { writePref(PREF_KEYS.flow, flow); }, [flow]);
   useEffect(() => { writePref(PREF_KEYS.spread, spread); }, [spread]);
+  useEffect(() => { writePref(PREF_KEYS.fontKind, fontKind); }, [fontKind]);
+  useEffect(() => { writePref(PREF_KEYS.justify, justify); }, [justify]);
+  useEffect(() => { writePref(PREF_KEYS.hyphenate, hyphenate); }, [hyphenate]);
+  useEffect(() => { writePref(PREF_KEYS.animatePages, animatePages); }, [animatePages]);
+  useEffect(() => { writePref(PREF_KEYS.keepPublisher, keepPublisher); }, [keepPublisher]);
+  useEffect(() => { writePref(PREF_KEYS.marginPct, marginPct); }, [marginPct]);
+  useEffect(() => { writePref(PREF_KEYS.lineWidth, lineWidth); }, [lineWidth]);
 
   const applyMarginals = useCallback(() => {
     setFoliateMarginals(viewRef.current, locationRef.current, labelRef.current || null);
@@ -267,6 +304,13 @@ export function EbookReader({ documentId }: { documentId: string }) {
           setLocation(loc);
           labelRef.current = label;
           locationRef.current = loc;
+          // Page turns invalidate the floating selection toolbar's anchor.
+          if (d.reason && d.reason !== 'selection') {
+            suppressSelUntilRef.current = Date.now() + 400;
+            setSelection(null);
+            setSelNoteOpen(false);
+            setLookupTab(null);
+          }
           saveProgress(frac, cfi);
           setFoliateMarginals(view, loc, label || null);
         });
@@ -291,7 +335,15 @@ export function EbookReader({ documentId }: { documentId: string }) {
               let sel: Selection | null = null;
               try { sel = loadDoc.getSelection(); } catch { return; }
               if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+                // Clicking Penguin's own toolbar/panel buttons blurs the book
+                // document and can collapse its selection — that must not
+                // dismiss the toolbar. Only clear on collapse while the book
+                // document itself has focus (user clicked in the book).
+                let focused = true;
+                try { focused = loadDoc.hasFocus(); } catch { /* assume focused */ }
+                if (!focused) return;
                 setSelection((prev) => (prev && prev.selDoc === loadDoc ? null : prev));
+                setLookupTab(null);
                 return;
               }
               const range = sel.getRangeAt(0);
@@ -305,7 +357,16 @@ export function EbookReader({ documentId }: { documentId: string }) {
               let cfi = '';
               try { cfi = v.getCFI(index, range.cloneRange()); } catch { return; }
               if (!cfi) return;
-              setSelection({ cfi, text: text.slice(0, 4000), index, selDoc: loadDoc });
+              let rect: SelectionState['rect'] = null;
+              try {
+                const rr = range.getBoundingClientRect();
+                const frameEl = loadDoc.defaultView?.frameElement as HTMLElement | null;
+                const fr = frameEl?.getBoundingClientRect();
+                if (fr && rr.width > 0) {
+                  rect = { x: fr.left + rr.left, y: fr.top + rr.top, w: rr.width, h: rr.height };
+                }
+              } catch { /* anchor is best-effort */ }
+              setSelection({ cfi, text: text.slice(0, 4000), index, selDoc: loadDoc, rect });
               setSelNoteOpen(false);
               setSelNoteText('');
             }, 180);
@@ -424,17 +485,27 @@ export function EbookReader({ documentId }: { documentId: string }) {
     const view = viewRef.current;
     if (loading || !view?.renderer?.setStyles) return;
     try {
+      const fontStack = fontKind === 'serif'
+        ? "Georgia, 'Iowan Old Style', 'Times New Roman', serif"
+        : fontKind === 'sans'
+          ? "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+          : fontKind === 'mono'
+            ? "ui-monospace, 'Cascadia Mono', Consolas, monospace"
+            : null;
+      const typo = !keepPublisher;
       view.renderer.setStyles(`
         @namespace epub "http://www.idpf.org/2007/ops";
         html { color-scheme: light dark; }
         body {
           background: ${theme.pageBg};
           color: ${theme.fg};
-          font-family: Georgia, 'Iowan Old Style', 'Times New Roman', serif;
+          ${fontStack ? `font-family: ${fontStack};` : ''}
           font-size: ${fontSize}px;
-          line-height: ${lineSpacing};
+          ${typo ? `line-height: ${lineSpacing};` : ''}
+          ${justify ? 'text-align: justify;' : ''}
+          ${hyphenate ? '-webkit-hyphens: auto; hyphens: auto;' : ''}
         }
-        p, li, blockquote, dd { line-height: ${lineSpacing}; orphans: 2; widows: 2; }
+        ${typo ? `p, li, blockquote, dd { line-height: ${lineSpacing}; orphans: 2; widows: 2; }` : ''}
         img { max-width: 100%; height: auto; }
         a { color: ${theme.link}; }
         ::selection { background: ${theme.selection}; }
@@ -442,21 +513,28 @@ export function EbookReader({ documentId }: { documentId: string }) {
     } catch { /* renderer not ready yet */ }
     const t = setTimeout(applyMarginals, 60);
     return () => clearTimeout(t);
-  }, [loading, fontSize, lineSpacing, readingTheme, theme, applyMarginals]);
+  }, [loading, fontSize, lineSpacing, readingTheme, effectiveTheme, theme, applyMarginals, fontKind, justify, hyphenate, keepPublisher]);
 
-  // Flow / spread are paginator attributes (ignored for fixed-layout books).
+  // Flow / spread / margins / line width / animation are paginator attributes
+  // (ignored for fixed-layout books).
   useEffect(() => {
     const view = viewRef.current;
     if (loading || !view?.renderer?.setAttribute) return;
     try {
       view.renderer.setAttribute('flow', flow);
+      if (animatePages) view.renderer.setAttribute('animated', '');
+      else view.renderer.removeAttribute?.('animated');
       if (!isFixed) {
         view.renderer.setAttribute('max-column-count', spread === 'two' ? '2' : '1');
+        view.renderer.setAttribute('max-inline-size', `${lineWidth}px`);
+        const containerW = hostRef.current?.clientWidth ?? 1000;
+        const marginPx = Math.max(12, Math.min(140, Math.round((containerW * marginPct) / 100)));
+        view.renderer.setAttribute('margin', `${marginPx}px`);
       }
     } catch { /* noop */ }
     const t = setTimeout(applyMarginals, 60);
     return () => clearTimeout(t);
-  }, [loading, flow, spread, isFixed, applyMarginals]);
+  }, [loading, flow, spread, isFixed, applyMarginals, lineWidth, marginPct, animatePages]);
 
   // Keep the current TOC entry visible in the sidebar.
   useEffect(() => {
@@ -555,6 +633,7 @@ export function EbookReader({ documentId }: { documentId: string }) {
     setSelection(null);
     setSelNoteOpen(false);
     setSelNoteText('');
+    setLookupTab(null);
   }, [selection]);
 
   const deleteAnnotationRecord = useCallback(async (a: AnnotationRecord) => {
@@ -566,9 +645,9 @@ export function EbookReader({ documentId }: { documentId: string }) {
     await api?.deleteAnnotation(a.id).catch(() => undefined);
   }, [api, activeAnnotation]);
 
-  const createAnnotation = useCallback(async (type: 'highlight' | 'underline', note: string) => {
+  const createAnnotation = useCallback(async (type: 'highlight' | 'underline', note: string, colorOverride?: string) => {
     if (!selection || !api || !selection.cfi) return;
-    const color = type === 'underline' ? '#e11d48' : '#facc15';
+    const color = colorOverride || (type === 'underline' ? '#e11d48' : '#facc15');
     const created = await api.addAnnotation({
       documentId,
       page: Math.round(fracRef.current * 100),
@@ -586,6 +665,27 @@ export function EbookReader({ documentId }: { documentId: string }) {
     }
     clearSelectionBar(false);
   }, [api, clearSelectionBar, documentId, selection, toFoliateAnnotation]);
+
+  const applyHighlightColor = async (color: string) => {
+    setSelColor(color);
+    if (existingForSelection) {
+      const note = existingForSelection.note ?? '';
+      await deleteAnnotationRecord(existingForSelection);
+      await createAnnotation('highlight', note, color);
+    } else {
+      await createAnnotation('highlight', '', color);
+    }
+  };
+
+  const applyUnderline = async () => {
+    if (existingForSelection) {
+      const note = existingForSelection.note ?? '';
+      await deleteAnnotationRecord(existingForSelection);
+      await createAnnotation('underline', note, selColor);
+    } else {
+      await createAnnotation('underline', '', selColor);
+    }
+  };
 
   const saveActiveNote = useCallback(async () => {
     if (!activeAnnotation || !api) return;
@@ -645,10 +745,9 @@ export function EbookReader({ documentId }: { documentId: string }) {
   };
   useEffect(() => { speakSentenceRef.current = speakSentence; });
 
-  const speakVisible = useCallback(() => {
+  const startNarrationFromVisible = () => {
     const view = viewRef.current;
     if (!view) return;
-    if (listening) { stopListening(); return; }
     try {
       const contents = view.renderer?.getContents?.() ?? [];
       const texts = contents
@@ -675,7 +774,20 @@ export function EbookReader({ documentId }: { documentId: string }) {
       listenSentencesRef.current = sentences;
       speakSentenceRef.current(0);
     } catch { /* narration unavailable */ }
+  };
+
+  const speakVisible = useCallback(() => {
+    if (listening) { stopListening(); return; }
+    startNarrationFromVisible();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listening, stopListening]);
+
+  const readFromHere = () => {
+    if (!selection) return;
+    stopListening();
+    clearSelectionBar(false);
+    setTimeout(() => startNarrationFromVisible(), 400);
+  };
 
   useEffect(() => () => stopListening(), [stopListening]);
 
@@ -685,6 +797,7 @@ export function EbookReader({ documentId }: { documentId: string }) {
     if (e.key === 'Escape') {
       if (activeAnnotation) { setActiveAnnotation(null); return; }
       if (webSearchOpen) { setWebSearchOpen(false); return; }
+      if (lookupTab) { setLookupTab(null); return; }
       if (browser) { setBrowser(null); return; }
       if (readingOpen) { setReadingOpen(false); return; }
       if (searchOpen) { closeSearch(); return; }
@@ -722,7 +835,28 @@ export function EbookReader({ documentId }: { documentId: string }) {
     ? annotations.find((a) => a.cfi && a.cfi === selection.cfi)
     : undefined;
 
+  // Floating selection toolbar anchor (above the selection when it fits).
+  const readerBoxRect = readerBoxRef.current?.getBoundingClientRect();
+  const selEstH = lookupTab ? 440 : selNoteOpen ? 190 : 132;
+  let selPos: { left: number; top: number; above: boolean } | null = null;
+  if (selection?.rect && readerBoxRect) {
+    const ax = selection.rect.x - readerBoxRect.left + selection.rect.w / 2;
+    const ay = selection.rect.y - readerBoxRect.top;
+    const ab = ay + selection.rect.h;
+    const cardW = lookupTab ? 380 : 360;
+    const above = ay - selEstH - 12 > 8 || ab + selEstH + 12 > readerBoxRect.height;
+    // Off-screen selections (keyboard/programmatic) fall back to bottom-center.
+    if (ab > -40 && ay < readerBoxRect.height + 40) {
+      selPos = {
+        left: Math.max(8, Math.min(Math.max(8, readerBoxRect.width - cardW - 8), ax - cardW / 2)),
+        top: above ? ay - 12 : ab + 12,
+        above,
+      };
+    }
+  }
+
   const toolbarBtn = 'rounded-lg p-2 text-neutral-300 hover:bg-white/10 hover:text-white disabled:opacity-35';
+  const selActionBtn = 'flex flex-col items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-neutral-300 hover:bg-white/10 hover:text-white';
   const sideTabBtn = (tab: SidebarTab) =>
     `flex flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[11px] font-medium ${
       sidebarTab === tab ? 'text-white' : 'text-neutral-500 hover:text-neutral-200'
@@ -923,7 +1057,7 @@ export function EbookReader({ documentId }: { documentId: string }) {
           <button onClick={() => void api?.exportCopy(doc.id).catch(() => undefined)} className={toolbarBtn} title="Export a copy" aria-label="Export a copy"><Download className="h-[18px] w-[18px]" /></button>
         </header>
 
-        <div className="relative min-h-0 flex-1" style={{ background: theme.wrapper }}>
+        <div ref={readerBoxRef} className="relative min-h-0 flex-1" style={{ background: theme.wrapper }}>
           {loading && (
             <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3" style={{ background: theme.wrapper }}>
               <Loader2 className="h-8 w-8 animate-spin text-accent" />
@@ -963,67 +1097,108 @@ export function EbookReader({ documentId }: { documentId: string }) {
           {readingOpen && (
             <>
               <div className="fixed inset-0 z-30" onClick={() => setReadingOpen(false)} />
-              <div className="absolute right-3 top-3 z-40 w-72 rounded-2xl border border-white/10 bg-[#23252b] p-3 text-neutral-100 shadow-2xl">
+              <div className="absolute right-3 top-3 z-40 max-h-[calc(100%-24px)] w-[340px] max-w-[92vw] overflow-y-auto rounded-2xl border border-white/10 bg-[#2b2b2e] p-4 text-neutral-100 shadow-2xl">
                 <div className="flex items-center">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-neutral-400">Reading</p>
+                  <p className="text-[15px] font-semibold">Appearance</p>
                   <div className="flex-1" />
-                  <button onClick={() => setReadingOpen(false)} className="rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white" aria-label="Close reading settings"><X className="h-4 w-4" /></button>
+                  <button onClick={() => setReadingOpen(false)} className="rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white" aria-label="Close reading settings"><X className="h-5 w-5" /></button>
                 </div>
 
-                <p className="mt-2 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Page theme</p>
-                <div className="mt-1.5 flex gap-2">
-                  {(Object.keys(READING_THEMES) as ReadingTheme[]).map((key) => (
+                <p className="mt-4 text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-400">Theme</p>
+                <div className="mt-2 flex gap-2.5">
+                  {([
+                    { key: 'auto' as ReadingTheme, label: 'Auto' },
+                    ...(['light', 'sepia', 'dark', 'black'] as const).map((k) => ({ key: k as ReadingTheme, label: READING_THEMES[k].label })),
+                  ]).map((o) => (
                     <button
-                      key={key}
-                      onClick={() => setReadingTheme(key)}
-                      title={READING_THEMES[key].label}
-                      aria-label={`${READING_THEMES[key].label} theme`}
-                      aria-pressed={readingTheme === key}
-                      className={`h-9 w-9 rounded-full border shadow-inner ${readingTheme === key ? 'ring-2 ring-accent ring-offset-2 ring-offset-[#23252b]' : 'border-white/25'}`}
-                      style={{ background: READING_THEMES[key].pageBg }}
-                    />
+                      key={o.key}
+                      onClick={() => setReadingTheme(o.key)}
+                      title={o.label}
+                      aria-label={`${o.label} theme`}
+                      aria-pressed={readingTheme === o.key}
+                      className={`flex h-11 w-11 items-center justify-center rounded-full font-serif text-sm shadow-inner transition-transform hover:scale-105 ${
+                        readingTheme === o.key
+                          ? 'ring-2 ring-[#6cb2f5] ring-offset-2 ring-offset-[#2b2b2e]'
+                          : 'ring-1 ring-white/20'
+                      }`}
+                      style={
+                        o.key === 'auto'
+                          ? { background: 'conic-gradient(from 225deg, #f5f5f4 0deg 180deg, #171717 180deg 360deg)', color: '#fff', mixBlendMode: 'normal' }
+                          : { background: READING_THEMES[o.key as Exclude<ReadingTheme, 'auto'>].pageBg, color: READING_THEMES[o.key as Exclude<ReadingTheme, 'auto'>].fg }
+                      }
+                    >
+                      <span style={o.key === 'auto' ? { mixBlendMode: 'difference' } : undefined}>Aa</span>
+                    </button>
                   ))}
-                  <span className="self-center text-xs text-neutral-400">{theme.label}</span>
                 </div>
 
-                <p className="mt-3 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Text size</p>
-                <div className="mt-1 flex items-center gap-2">
-                  <button onClick={() => setFontSize((s) => Math.max(13, s - 1))} className="rounded-md bg-white/10 px-2 py-1 text-sm font-semibold hover:bg-white/15" title="Smaller text (−)">A−</button>
-                  <input
-                    type="range" min={13} max={26} step={1} value={fontSize}
-                    onChange={(e) => setFontSize(Number(e.target.value))}
-                    className="flex-1 accent-accent" aria-label="Text size"
-                  />
-                  <button onClick={() => setFontSize((s) => Math.min(26, s + 1))} className="rounded-md bg-white/10 px-2 py-1 text-sm font-semibold hover:bg-white/15" title="Larger text (+)">A+</button>
-                  <span className="min-w-9 text-right text-xs tabular-nums text-neutral-400">{fontSize}px</span>
-                </div>
-
-                <p className="mt-3 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Line spacing</p>
-                <div className="mt-1.5 flex overflow-hidden rounded-lg border border-white/15">
-                  {[{ v: 1.5, l: 'Compact' }, { v: 1.65, l: 'Normal' }, { v: 1.8, l: 'Relaxed' }].map((o) => (
+                <p className="mt-5 text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-400">Font</p>
+                <div className="mt-2 flex gap-1 rounded-xl bg-white/[0.06] p-1">
+                  {([
+                    { v: 'publisher' as FontKind, l: 'Publisher' },
+                    { v: 'serif' as FontKind, l: 'Serif' },
+                    { v: 'sans' as FontKind, l: 'Sans' },
+                    { v: 'mono' as FontKind, l: 'Mono' },
+                  ]).map((o) => (
                     <button
-                      key={o.l}
-                      onClick={() => setLineSpacing(o.v)}
-                      aria-pressed={lineSpacing === o.v}
-                      className={`flex-1 px-2 py-1.5 text-xs font-medium ${lineSpacing === o.v ? 'bg-accent text-white' : 'bg-white/[0.04] text-neutral-300 hover:bg-white/10'}`}
+                      key={o.v}
+                      onClick={() => setFontKind(o.v)}
+                      aria-pressed={fontKind === o.v}
+                      className={`flex-1 rounded-lg py-1.5 text-[13px] ${fontKind === o.v ? 'bg-black font-semibold text-white shadow' : 'text-neutral-400 hover:text-neutral-200'}`}
                     >{o.l}</button>
                   ))}
                 </div>
 
                 {!isFixed && (
                   <>
-                    <p className="mt-3 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Flow</p>
-                    <div className="mt-1.5 flex overflow-hidden rounded-lg border border-white/15">
-                      <button onClick={() => setFlow('paginated')} aria-pressed={flow === 'paginated'} className={`flex-1 px-2 py-1.5 text-xs font-medium ${flow === 'paginated' ? 'bg-accent text-white' : 'bg-white/[0.04] text-neutral-300 hover:bg-white/10'}`}>Pages</button>
-                      <button onClick={() => setFlow('scrolled')} aria-pressed={flow === 'scrolled'} className={`flex-1 px-2 py-1.5 text-xs font-medium ${flow === 'scrolled' ? 'bg-accent text-white' : 'bg-white/[0.04] text-neutral-300 hover:bg-white/10'}`}>Scroll</button>
+                    <p className="mt-5 text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-400">Layout</p>
+                    <div className="mt-2 flex gap-1 rounded-xl bg-white/[0.06] p-1">
+                      <button onClick={() => setFlow('paginated')} aria-pressed={flow === 'paginated'} className={`flex-1 rounded-lg py-1.5 text-[13px] ${flow === 'paginated' ? 'bg-black font-semibold text-white shadow' : 'text-neutral-400 hover:text-neutral-200'}`}>Paginated</button>
+                      <button onClick={() => setFlow('scrolled')} aria-pressed={flow === 'scrolled'} className={`flex-1 rounded-lg py-1.5 text-[13px] ${flow === 'scrolled' ? 'bg-black font-semibold text-white shadow' : 'text-neutral-400 hover:text-neutral-200'}`}>Scrolled</button>
                     </div>
-                    <p className="mt-3 text-[11px] font-medium uppercase tracking-wide text-neutral-500">Spread</p>
-                    <div className="mt-1.5 flex overflow-hidden rounded-lg border border-white/15">
-                      <button onClick={() => setSpread('single')} disabled={flow === 'scrolled'} aria-pressed={spread === 'single'} className={`flex-1 px-2 py-1.5 text-xs font-medium disabled:opacity-40 ${spread === 'single' ? 'bg-accent text-white' : 'bg-white/[0.04] text-neutral-300 hover:bg-white/10'}`}>Single page</button>
-                      <button onClick={() => setSpread('two')} disabled={flow === 'scrolled'} aria-pressed={spread === 'two'} className={`flex-1 px-2 py-1.5 text-xs font-medium disabled:opacity-40 ${spread === 'two' ? 'bg-accent text-white' : 'bg-white/[0.04] text-neutral-300 hover:bg-white/10'}`}>Two pages</button>
+                    <p className="mt-4 text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-400">Pages per view</p>
+                    <div className="mt-2 flex gap-1 rounded-xl bg-white/[0.06] p-1">
+                      <button onClick={() => setSpread('single')} disabled={flow === 'scrolled'} aria-pressed={spread === 'single'} className={`flex-1 rounded-lg py-1.5 text-[13px] disabled:opacity-40 ${spread === 'single' ? 'bg-black font-semibold text-white shadow' : 'text-neutral-400 hover:text-neutral-200'}`}>Single page</button>
+                      <button onClick={() => setSpread('two')} disabled={flow === 'scrolled'} aria-pressed={spread === 'two'} className={`flex-1 rounded-lg py-1.5 text-[13px] disabled:opacity-40 ${spread === 'two' ? 'bg-black font-semibold text-white shadow' : 'text-neutral-400 hover:text-neutral-200'}`}>Two pages</button>
                     </div>
                   </>
                 )}
+
+                <AppearanceSlider
+                  label="Font size"
+                  valueLabel={`${Math.round((fontSize / 17) * 100)}%`}
+                  min={70} max={160} step={1}
+                  value={Math.round((fontSize / 17) * 100)}
+                  onChange={(pct) => setFontSize(Math.max(12, Math.min(30, Math.round((17 * pct) / 100))))}
+                />
+                <AppearanceSlider
+                  label="Line height"
+                  valueLabel={String(Math.round(lineSpacing * 100) / 100)}
+                  min={1.2} max={2} step={0.05}
+                  value={lineSpacing}
+                  onChange={(v) => setLineSpacing(Math.round(v * 100) / 100)}
+                />
+                <AppearanceSlider
+                  label="Margins"
+                  valueLabel={`${marginPct}%`}
+                  min={2} max={12} step={1}
+                  value={marginPct}
+                  onChange={(v) => setMarginPct(Math.round(v))}
+                />
+                <AppearanceSlider
+                  label="Line width"
+                  valueLabel={String(lineWidth)}
+                  min={480} max={980} step={20}
+                  value={lineWidth}
+                  onChange={(v) => setLineWidth(Math.round(v))}
+                />
+
+                <div className="mt-3 divide-y divide-white/[0.06]">
+                  <AppearanceToggle label="Justify" checked={justify} onChange={setJustify} />
+                  <AppearanceToggle label="Hyphenation" checked={hyphenate} onChange={setHyphenate} />
+                  <AppearanceToggle label="Page turn animation" checked={animatePages} onChange={setAnimatePages} />
+                  <AppearanceToggle label="Keep publisher styles" checked={keepPublisher} onChange={setKeepPublisher} />
+                </div>
               </div>
             </>
           )}
@@ -1078,52 +1253,75 @@ export function EbookReader({ documentId }: { documentId: string }) {
           )}
 
           {selection && !loading && !browser && (
-            <div className="absolute bottom-4 left-1/2 z-30 w-[min(620px,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-white/10 bg-[#23252b]/95 px-3 py-2.5 text-neutral-100 shadow-2xl backdrop-blur">
-              <div className="flex items-start gap-2">
-                <p className="min-w-0 flex-1 line-clamp-2 text-[13px] italic leading-snug text-neutral-200">“{selection.text}”</p>
-                <button onClick={() => clearSelectionBar(true)} className="shrink-0 rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white" aria-label="Clear selection"><X className="h-4 w-4" /></button>
-              </div>
-              {existingForSelection ? (
-                <div className="mt-2 flex items-center gap-2">
-                  <span className="flex items-center gap-1.5 text-xs text-neutral-400">
-                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: existingForSelection.color || '#facc15' }} />
-                    Already {existingForSelection.type === 'underline' ? 'underlined' : 'highlighted'}
-                  </span>
-                  <button
-                    onClick={() => { void deleteAnnotationRecord(existingForSelection); clearSelectionBar(false); }}
-                    className="flex items-center gap-1.5 rounded-lg bg-red-600/90 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-red-500"
-                  ><Trash2 className="h-3.5 w-3.5" />Remove</button>
-                  <button
-                    onClick={() => { setWebQuery(selection.text); setWebSearchOpen(true); }}
-                    className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15"
-                    title="Search the web for this text"
-                  ><Globe className="h-3.5 w-3.5" />Search</button>
-                </div>
+            <div
+              className={`absolute z-40 ${selPos ? '' : 'bottom-4 left-1/2 -translate-x-1/2'}`}
+              style={selPos ? { left: selPos.left, top: selPos.top, transform: selPos.above ? 'translateY(-100%)' : undefined } : undefined}
+            >
+              {lookupTab ? (
+                <LookupPanel
+                  text={selection.text}
+                  initialTab={lookupTab}
+                  onBack={() => setLookupTab(null)}
+                  onOpenInBrowser={(url) => { setLookupTab(null); openBrowser(url); }}
+                />
               ) : selNoteOpen ? (
-                <div className="mt-2">
+                <div className="w-[360px] max-w-[92vw] rounded-2xl border border-white/10 bg-[#2b2b2e]/95 p-3 text-neutral-100 shadow-2xl backdrop-blur">
+                  <p className="line-clamp-2 text-[13px] italic leading-snug text-neutral-300">“{selection.text}”</p>
                   <textarea
                     value={selNoteText}
                     onChange={(e) => setSelNoteText(e.target.value)}
                     placeholder="Add a note…"
                     rows={2}
                     autoFocus
-                    className="w-full rounded-lg border border-white/15 bg-transparent px-2 py-1.5 text-[13px] outline-none focus:border-accent"
+                    className="mt-2 w-full rounded-lg border border-white/15 bg-transparent px-2 py-1.5 text-[13px] outline-none focus:border-accent"
                   />
                   <div className="mt-1.5 flex items-center gap-1.5">
-                    <button onClick={() => void createAnnotation('highlight', selNoteText)} className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"><Highlighter className="h-3.5 w-3.5" />Save note</button>
+                    <button onClick={() => void createAnnotation('highlight', selNoteText, selColor)} className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"><Highlighter className="h-3.5 w-3.5" />Save note</button>
                     <button onClick={() => setSelNoteOpen(false)} className="rounded-lg px-2.5 py-1.5 text-xs text-neutral-300 hover:bg-white/10">Back</button>
                   </div>
                 </div>
               ) : (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <button onClick={() => void createAnnotation('highlight', '')} className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover" title="Highlight selection"><Highlighter className="h-3.5 w-3.5" />Highlight</button>
-                  <button onClick={() => void createAnnotation('underline', '')} className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15" title="Underline selection"><Underline className="h-3.5 w-3.5" />Underline</button>
-                  <button onClick={() => setSelNoteOpen(true)} className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15" title="Highlight with a note"><NotebookPen className="h-3.5 w-3.5" />Note</button>
-                  <button onClick={() => { setWebQuery(selection.text); setWebSearchOpen(true); }} className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15" title="Search the web for this text"><Globe className="h-3.5 w-3.5" />Search</button>
-                  <button
-                    onClick={() => { void navigator.clipboard?.writeText(selection.text).catch(() => undefined); clearSelectionBar(false); }}
-                    className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15" title="Copy selection"
-                  ><Copy className="h-3.5 w-3.5" />Copy</button>
+                <div className="w-[360px] max-w-[92vw] rounded-2xl border border-white/10 bg-[#2b2b2e]/95 px-3 py-2.5 text-neutral-100 shadow-2xl backdrop-blur">
+                  <div className="flex items-center justify-center gap-2.5">
+                    {HIGHLIGHT_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        onClick={() => void applyHighlightColor(c)}
+                        aria-label="Highlight selection"
+                        title={existingForSelection ? 'Change highlight colour' : 'Highlight'}
+                        className={`h-8 w-8 rounded-full shadow transition-transform hover:scale-110 ${existingForSelection?.type === 'highlight' && existingForSelection.color === c ? 'ring-2 ring-white ring-offset-2 ring-offset-[#2b2b2e]' : ''}`}
+                        style={{ background: c }}
+                      />
+                    ))}
+                    <button
+                      onClick={() => void applyUnderline()}
+                      aria-label="Underline selection"
+                      title="Underline"
+                      className={`flex h-8 w-8 items-center justify-center rounded-full border font-serif text-[15px] leading-none ${existingForSelection?.type === 'underline' ? 'border-white bg-white/15 text-white' : 'border-white/25 text-neutral-300 hover:bg-white/10'}`}
+                    >
+                      <span className="border-b-[3px] border-[#6cb2f5] pb-px">A</span>
+                    </button>
+                    {existingForSelection && (
+                      <button
+                        onClick={() => { void deleteAnnotationRecord(existingForSelection); clearSelectionBar(false); }}
+                        className="ml-1 rounded-full p-1.5 text-red-400 hover:bg-white/10"
+                        aria-label="Remove highlight"
+                        title="Remove highlight"
+                      ><Trash2 className="h-4 w-4" /></button>
+                    )}
+                  </div>
+                  <div className="my-2 h-px bg-white/10" />
+                  <div className="flex items-start justify-between px-0.5">
+                    <button onClick={() => setSelNoteOpen(true)} className={selActionBtn} title="Add a note"><NotebookPen className="h-[18px] w-[18px]" />Add note</button>
+                    <button
+                      onClick={() => { void navigator.clipboard?.writeText(selection.text).catch(() => undefined); clearSelectionBar(false); }}
+                      className={selActionBtn} title="Copy selection"
+                    ><Copy className="h-[18px] w-[18px]" />Copy</button>
+                    <button onClick={() => setLookupTab('dictionary')} className={selActionBtn} title="Look up the definition"><BookOpen className="h-[18px] w-[18px]" />Define</button>
+                    <button onClick={() => setLookupTab('translation')} className={selActionBtn} title="Translate selection"><Languages className="h-[18px] w-[18px]" />Translate</button>
+                    <button onClick={readFromHere} className={selActionBtn} title="Read aloud from here"><Volume2 className="h-[18px] w-[18px]" />Read from here</button>
+                    <button onClick={() => { setWebQuery(selection.text); setWebSearchOpen(true); }} className={selActionBtn} title="Search the web for this text"><Globe className="h-[18px] w-[18px]" />Search</button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1217,6 +1415,63 @@ export function EbookReader({ documentId }: { documentId: string }) {
         </footer>
       </main>
 
+    </div>
+  );
+}
+
+function AppearanceSlider({
+  label, valueLabel, min, max, step, value, onChange,
+}: {
+  label: string;
+  valueLabel: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  onChange: (v: number) => void;
+}) {
+  const bump = (dir: 1 | -1) => onChange(Math.max(min, Math.min(max, value + dir * step)));
+  return (
+    <div className="mt-4">
+      <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-400">{label}</p>
+      <div className="mt-1.5 flex items-center gap-1">
+        <button onClick={() => bump(-1)} className="px-1.5 text-lg leading-none text-neutral-300 hover:text-white" aria-label={`Decrease ${label}`}>−</button>
+        <input
+          type="range" min={min} max={max} step={step} value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className="min-w-0 flex-1 accent-[#6cb2f5]" aria-label={label}
+        />
+        <button onClick={() => bump(1)} className="px-1.5 text-lg leading-none text-neutral-300 hover:text-white" aria-label={`Increase ${label}`}>+</button>
+        <span className="w-11 shrink-0 text-right text-[13px] tabular-nums text-neutral-300">{valueLabel}</span>
+      </div>
+    </div>
+  );
+}
+
+function AppearanceToggle({
+  label, checked, onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between py-2.5">
+      <span className="text-[14px]">{label}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={() => onChange(!checked)}
+        className="relative h-6 w-11 shrink-0 rounded-full transition-colors"
+        style={{ background: checked ? '#6cb2f5' : 'rgba(255,255,255,0.16)' }}
+      >
+        <span
+          className="absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all"
+          style={{ left: checked ? '22px' : '2px' }}
+        />
+      </button>
     </div>
   );
 }

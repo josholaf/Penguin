@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Bookmark, BookmarkPlus, Copy, Globe, Headphones, Loader2,
-  Pause, Play, Power, SkipBack,
-  SkipForward, Square, Trash2, X,
+  ArrowLeft, BookOpen, Bookmark, BookmarkPlus, Check, Copy, Globe, Headphones, Languages, Loader2,
+  Palette, Pause, Play, Power, SkipBack,
+  SkipForward, Square, Trash2, Volume2, X,
 } from 'lucide-react';
 import type {
   Bookmark as BookmarkRecord, TtsVoiceInfo,
@@ -14,6 +14,7 @@ import { ReflowReader } from './ReflowReader';
 import { EbookReader } from './EbookReader';
 import { isFoliateFormat } from '../lib/foliateBook';
 import { BrowserPanel, WebSearchPopover, type BrowserOpenRequest } from './BrowserPanel';
+import { LookupPanel } from './LookupPanel';
 import { engineHome, isExternalProtocolUrl, isSafeWebUrl, searchEngineLabel, searchUrlFor } from '../lib/searchEngines';
 
 interface OutlineEntry { title: string; page: number | null; depth: number }
@@ -39,7 +40,16 @@ function FirefoxReader({ documentId }: { documentId: string }) {
   const [outline, setOutline] = useState<OutlineEntry[]>([]);
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [bookmarksOpen, setBookmarksOpen] = useState(false);
-  const [pdfSelection, setPdfSelection] = useState<string | null>(null);
+  const [pdfSelection, setPdfSelection] = useState<{ text: string; rect: { x: number; y: number; w: number; h: number } | null } | null>(null);
+  const [lookupTab, setLookupTab] = useState<'dictionary' | 'wikipedia' | 'translation' | null>(null);
+  const [tintOpen, setTintOpen] = useState(false);
+  const [pdfTint, setPdfTint] = useState<'none' | 'sepia' | 'dark' | 'black'>(() => {
+    try {
+      const v = localStorage.getItem('penguin-pdf-tint');
+      return v === 'sepia' || v === 'dark' || v === 'black' ? v : 'none';
+    } catch { return 'none'; }
+  });
+  const viewerBoxRef = useRef<HTMLDivElement>(null);
   const [webSearchOpen, setWebSearchOpen] = useState(false);
   const [webQuery, setWebQuery] = useState('');
   const [browser, setBrowser] = useState<BrowserOpenRequest | null>(null);
@@ -191,7 +201,13 @@ function FirefoxReader({ documentId }: { documentId: string }) {
         }, 400);
       } else if (d.type === 'penguin:selection') {
         const text = typeof d.text === 'string' ? d.text.trim() : '';
-        setPdfSelection(text.length >= 2 ? text.slice(0, 4000) : null);
+        const rawRect = d.rect as { x?: unknown; y?: unknown; w?: unknown; h?: unknown } | null;
+        const rect = rawRect && typeof rawRect.x === 'number' && typeof rawRect.y === 'number'
+          && typeof rawRect.w === 'number' && typeof rawRect.h === 'number'
+          ? { x: rawRect.x, y: rawRect.y, w: rawRect.w, h: rawRect.h }
+          : null;
+        setPdfSelection(text.length >= 2 ? { text: text.slice(0, 4000), rect } : null);
+        if (text.length < 2) setLookupTab(null);
       } else if (d.type === 'penguin:openLink') {
         const href = typeof d.href === 'string' ? d.href : '';
         if (isSafeWebUrl(href)) openBrowser(href);
@@ -226,6 +242,11 @@ function FirefoxReader({ documentId }: { documentId: string }) {
   useEffect(() => {
     if (frameReady) sendToFrame({ type: 'penguin:setLayout', layout: settings.defaultLayout });
   }, [settings.defaultLayout, frameReady, sendToFrame]);
+
+  useEffect(() => {
+    try { localStorage.setItem('penguin-pdf-tint', pdfTint); } catch { /* private mode */ }
+    if (frameReady) sendToFrame({ type: 'penguin:setTint', tint: pdfTint });
+  }, [frameReady, pdfTint, sendToFrame]);
 
   // ---- bookmarks ---------------------------------------------------------
   const isBookmarked = bookmarks.some((b) => b.page === currentPage);
@@ -449,12 +470,14 @@ function FirefoxReader({ documentId }: { documentId: string }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (webSearchOpen) { setWebSearchOpen(false); return; }
+      if (lookupTab) { setLookupTab(null); return; }
+      if (tintOpen) { setTintOpen(false); return; }
       if (browser) { setBrowser(null); setBrowserExpanded(false); return; }
       setBookmarksOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [browser, webSearchOpen]);
+  }, [browser, lookupTab, tintOpen, webSearchOpen]);
 
   if (!doc) {
     return (
@@ -466,6 +489,27 @@ function FirefoxReader({ documentId }: { documentId: string }) {
   }
 
   const toolbarBtn = 'rounded-lg p-2 text-neutral-300 hover:bg-white/10 hover:text-white disabled:opacity-35';
+  const selActionBtn = 'flex flex-col items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-neutral-300 hover:bg-white/10 hover:text-white';
+
+  // Floating selection toolbar anchor (iframe rect + selection rect).
+  const viewerBoxRect = viewerBoxRef.current?.getBoundingClientRect();
+  const frameRect = iframeRef.current?.getBoundingClientRect();
+  let pdfSelPos: { left: number; top: number; above: boolean } | null = null;
+  if (pdfSelection?.rect && viewerBoxRect && frameRect) {
+    const ax = frameRect.left + pdfSelection.rect.x - viewerBoxRect.left + pdfSelection.rect.w / 2;
+    const ay = frameRect.top + pdfSelection.rect.y - viewerBoxRect.top;
+    const ab = ay + pdfSelection.rect.h;
+    const cardW = lookupTab ? 380 : 340;
+    const estH = lookupTab ? 440 : 86;
+    const above = ay - estH - 12 > 8 || ab + estH + 12 > viewerBoxRect.height;
+    if (ab > -40 && ay < viewerBoxRect.height + 40) {
+      pdfSelPos = {
+        left: Math.max(8, Math.min(Math.max(8, viewerBoxRect.width - cardW - 8), ax - cardW / 2)),
+        top: above ? ay - 12 : ab + 12,
+        above,
+      };
+    }
+  }
 
   return (
     <div className="relative flex h-full flex-col bg-[#525659]">
@@ -494,6 +538,38 @@ function FirefoxReader({ documentId }: { documentId: string }) {
         >
           {listenOpen ? <Power className="h-[18px] w-[18px]" /> : <Headphones className="h-[18px] w-[18px]" />}
         </button>
+        <button
+          onClick={() => setTintOpen((v) => !v)}
+          className={tintOpen ? 'rounded-lg bg-accent p-2 text-white shadow-sm hover:bg-accent-hover' : toolbarBtn}
+          title="Reading tint" aria-label="Reading tint" aria-expanded={tintOpen}
+        >
+          <Palette className="h-[18px] w-[18px]" />
+        </button>
+        {tintOpen && (
+          <>
+            <div className="fixed inset-0 z-30" onClick={() => setTintOpen(false)} />
+            <div className="absolute right-2 top-12 z-40 w-52 rounded-2xl border border-black/10 bg-white p-1.5 text-neutral-800 shadow-2xl dark:bg-[#23252b] dark:text-neutral-100" onMouseDown={(e) => e.stopPropagation()}>
+              <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">Reading tint</p>
+              {([
+                { v: 'none' as const, label: 'None', bg: '#ffffff', border: true },
+                { v: 'sepia' as const, label: 'Sepia', bg: '#f4ecd8', border: false },
+                { v: 'dark' as const, label: 'Dark', bg: '#232529', border: false },
+                { v: 'black' as const, label: 'Black', bg: '#000000', border: false },
+              ]).map((o) => (
+                <button
+                  key={o.v}
+                  onClick={() => { setPdfTint(o.v); setTintOpen(false); }}
+                  aria-pressed={pdfTint === o.v}
+                  className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-[13px] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
+                >
+                  <span className={`h-5 w-5 shrink-0 rounded-full ${o.border ? 'border border-black/25 dark:border-white/30' : ''}`} style={{ background: o.bg }} />
+                  <span className="flex-1">{o.label}</span>
+                  {pdfTint === o.v && <Check className="h-4 w-4 text-accent" />}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         {bookmarksOpen && (
           <div className="absolute right-2 top-12 z-40 w-72 rounded-2xl border border-black/10 bg-white p-1.5 text-neutral-800 shadow-2xl dark:bg-[#23252b] dark:text-neutral-100" onMouseDown={(e) => e.stopPropagation()}>
             <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">My bookmarks</p>
@@ -521,7 +597,7 @@ function FirefoxReader({ documentId }: { documentId: string }) {
       </div>
 
       {/* Mozilla PDF.js viewer (Firefox-style) */}
-      <div className="relative min-h-0 flex-1">
+      <div ref={viewerBoxRef} className="relative min-h-0 flex-1">
         <iframe
           ref={iframeRef}
           key={documentId}
@@ -648,29 +724,57 @@ function FirefoxReader({ documentId }: { documentId: string }) {
           </div>
         )}
 
-        {/* Selected-text bar (selection lives in the viewer; kept intact while searching) */}
+        {/* Floating selection toolbar (selection lives in the viewer and is
+            kept intact while searching/defining; no highlight here — the
+            Mozilla Highlight editor is hidden by the bridge). */}
         {pdfSelection && !browser && (
-          <div className="absolute bottom-4 left-1/2 z-30 w-[min(560px,calc(100%-2rem))] -translate-x-1/2 rounded-2xl border border-black/10 bg-[#1b1c20]/95 px-3 py-2.5 text-white shadow-2xl backdrop-blur">
-            <div className="flex items-start gap-2">
-              <p className="min-w-0 flex-1 line-clamp-2 text-[13px] italic leading-snug text-neutral-200">“{pdfSelection}”</p>
-              <button
-                onClick={() => { setPdfSelection(null); sendToFrame({ type: 'penguin:clearSelection' }); }}
-                className="shrink-0 rounded p-1 text-neutral-400 hover:bg-white/10 hover:text-white"
-                aria-label="Clear selection"
-              ><X className="h-4 w-4" /></button>
-            </div>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <button
-                onClick={() => { setWebQuery(pdfSelection); setWebSearchOpen(true); }}
-                className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-medium text-white hover:bg-accent-hover"
-                title="Search the web for this text"
-              ><Globe className="h-3.5 w-3.5" />Search</button>
-              <button
-                onClick={() => { void navigator.clipboard?.writeText(pdfSelection).catch(() => undefined); setPdfSelection(null); sendToFrame({ type: 'penguin:clearSelection' }); }}
-                className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium hover:bg-white/15"
-                title="Copy selection"
-              ><Copy className="h-3.5 w-3.5" />Copy</button>
-            </div>
+          <div
+            className={`absolute z-40 ${pdfSelPos ? '' : 'bottom-4 left-1/2 -translate-x-1/2'}`}
+            style={pdfSelPos ? { left: pdfSelPos.left, top: pdfSelPos.top, transform: pdfSelPos.above ? 'translateY(-100%)' : undefined } : undefined}
+          >
+            {lookupTab ? (
+              <LookupPanel
+                text={pdfSelection.text}
+                initialTab={lookupTab}
+                onBack={() => setLookupTab(null)}
+                onOpenInBrowser={(url) => { setLookupTab(null); openBrowser(url); }}
+              />
+            ) : (
+              <div className="w-[340px] max-w-[92vw] rounded-2xl border border-black/10 bg-[#1b1c20]/95 px-3 py-2 text-white shadow-2xl backdrop-blur">
+                <div className="flex items-center justify-center gap-2.5 pb-1.5">
+                  {['#facc15', '#4ade80', '#60a5fa', '#f472b6', '#c084fc'].map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => { sendToFrame({ type: 'penguin:addHighlight', color: c }); setPdfSelection(null); setLookupTab(null); }}
+                      aria-label="Highlight selection"
+                      title="Highlight"
+                      className="h-7 w-7 rounded-full shadow transition-transform hover:scale-110"
+                      style={{ background: c }}
+                    />
+                  ))}
+                </div>
+                <div className="mb-1 h-px bg-white/10" />
+                <div className="flex items-start justify-between">
+                <button onClick={() => setLookupTab('dictionary')} className={selActionBtn} title="Look up the definition"><BookOpen className="h-[18px] w-[18px]" />Define</button>
+                <button onClick={() => setLookupTab('translation')} className={selActionBtn} title="Translate selection"><Languages className="h-[18px] w-[18px]" />Translate</button>
+                <button
+                  onClick={() => { setWebQuery(pdfSelection.text); setWebSearchOpen(true); }}
+                  className={selActionBtn}
+                  title="Search the web for this text"
+                ><Globe className="h-[18px] w-[18px]" />Search</button>
+                <button
+                  onClick={() => { void navigator.clipboard?.writeText(pdfSelection.text).catch(() => undefined); setPdfSelection(null); setLookupTab(null); sendToFrame({ type: 'penguin:clearSelection' }); }}
+                  className={selActionBtn}
+                  title="Copy selection"
+                ><Copy className="h-[18px] w-[18px]" />Copy</button>
+                <button
+                  onClick={() => { setPdfSelection(null); setLookupTab(null); sendToFrame({ type: 'penguin:clearSelection' }); listenFromCurrentChapter(); }}
+                  className={selActionBtn}
+                  title="Read aloud from here"
+                ><Volume2 className="h-[18px] w-[18px]" />Read from here</button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
