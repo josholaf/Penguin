@@ -234,7 +234,8 @@
   // users see.
   var uiFix = document.createElement('style');
   uiFix.id = 'penguin-ui-fix';
-  uiFix.textContent = '#editorHighlight{display:none!important}#selectionPopup{display:none!important}';
+  uiFix.textContent = '#editorHighlight{display:none!important}#editorHighlightParamsToolbar{display:none!important}'
+    + '#selectionPopup{display:none!important}.editToolbar{display:none!important}';
   (document.head || document.documentElement).appendChild(uiFix);
 
   // ---------- reading tint ----------
@@ -309,6 +310,18 @@
       color: color,
     };
     var created = false;
+    // Exit highlight mode through the toolbar button toggle (the official
+    // path). ui.switchToMode(0) is a no-op in the viewer — it only handles
+    // HIGHLIGHT — which is why the pen used to stay active. The delayed
+    // rechecks cover the mode-change event landing after doCreate ran via
+    // the fallback timer (button not yet toggled at first attempt).
+    function exitHighlightMode() {
+      try { if (typeof ui.unselectAll === 'function') ui.unselectAll(); } catch (e) { /* noop */ }
+      try {
+        var hlBtn = document.getElementById('editorHighlightButton');
+        if (hlBtn && hlBtn.classList.contains('toggled')) hlBtn.click();
+      } catch (e) { /* noop */ }
+    }
     function doCreate() {
       if (created) return;
       created = true;
@@ -318,8 +331,9 @@
       } catch (e) { /* editor creation failed */ }
       // Back to plain text selection immediately: no highlight mode, no
       // selected-editor "pen" chrome left behind after tapping a colour.
-      try { if (typeof ui.unselectAll === 'function') ui.unselectAll(); } catch (e) { /* noop */ }
-      try { ui.switchToMode(0, function () {}); } catch (e) { /* noop */ }
+      exitHighlightMode();
+      setTimeout(exitHighlightMode, 700);
+      setTimeout(exitHighlightMode, 1600);
       setTimeout(function () { snapshotIfChanged(true); }, 300);
     }
     // createAndAddNewEditor only builds editors while the uiManager mode is
